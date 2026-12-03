@@ -18,25 +18,25 @@ int __fastcall DirectStub(void* s,int d,void* i,int min,const void* m) { selfSee
 void __fastcall GoldStub(void* s,int g,bool more,bool mag,const void* m) { selfSeen=s;goldSeen=g;ignoreMoreSeen=more;ignoreMagSeen=mag;methodSeen=m; }
 int rewardBase=7;
 int __fastcall RewardStub(void*,const void*) { return rewardBase; }
-int fontDamageSeen,fontSpecialSeen,fontCalls;
+int fontDamageSeen,fontSpecialSeen,fontStatusSeen,fontCalls;
 bool fontCriticalSeen,fontAdditionalSeen;
 float fontDelaySeen;
 void* fontPositionSeen;void* fontColorSeen;
 uintptr_t fontCaller=0;
 volatile LONG fixtureInvocationCount=0;
-void __fastcall FontStub(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,const void* m) {
+void __fastcall FontStub(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,int statusType,const void* m) {
     ++fontCalls;selfSeen=s;fontDamageSeen=d;fontCriticalSeen=critical;fontPositionSeen=position;fontColorSeen=color;
-    fontSpecialSeen=special;fontAdditionalSeen=additional;fontDelaySeen=delay;methodSeen=m;
+    fontSpecialSeen=special;fontAdditionalSeen=additional;fontDelaySeen=delay;fontStatusSeen=statusType;methodSeen=m;
 }
-__declspec(noinline) void __fastcall FontFixture(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,const void* m) {
-    FontStub(s,d,critical,position,color,special,additional,delay,m);
+__declspec(noinline) void __fastcall FontFixture(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,int statusType,const void* m) {
+    FontStub(s,d,critical,position,color,special,additional,delay,statusType,m);
 }
-__declspec(noinline) void __fastcall RecordFontCaller(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,const void* m) {
+__declspec(noinline) void __fastcall RecordFontCaller(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,int statusType,const void* m) {
     fontCaller=reinterpret_cast<uintptr_t>(_ReturnAddress());
-    FontStub(s,d,critical,position,color,special,additional,delay,m);
+    FontStub(s,d,critical,position,color,special,additional,delay,statusType,m);
 }
-__declspec(noinline) void InvokeFontFixture(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,const void* m) {
-    DamageFont volatile invoke=FontFixture;invoke(s,d,critical,position,color,special,additional,delay,m);
+__declspec(noinline) void InvokeFontFixture(void* s,int d,bool critical,void* position,void* color,int special,bool additional,float delay,int statusType,const void* m) {
+    DamageFont volatile invoke=FontFixture;invoke(s,d,critical,position,color,special,additional,delay,statusType,m);
     InterlockedIncrement(&fixtureInvocationCount); // Keep the native call from becoming a tail jump.
 }
 bool owned=false;
@@ -306,9 +306,9 @@ int main(int argc,char** argv) {
     data.clientHeartbeat=LONG(GetTickCount());
     alignas(16) unsigned char position[16]{1,0,0,0};float color[4]={.1f,.2f,.3f,.4f};
     originalDamageFont=FontStub;gameBase=0;
-    OnDamageFont(&dummy,20,true,position,color,1400,true,1.25f,&method);
+    OnDamageFont(&dummy,20,true,position,color,1400,true,1.25f,13,&method);
     assert(fontDamageSeen==20 && fontCriticalSeen && fontAdditionalSeen && fontDelaySeen==1.25f &&
-        selfSeen==&dummy && fontPositionSeen==position && fontColorSeen==color && fontSpecialSeen==1400 && methodSeen==&method);
+        selfSeen==&dummy && fontPositionSeen==position && fontColorSeen==color && fontSpecialSeen==1400 && fontStatusSeen==13 && methodSeen==&method);
     // Exercise the actual bundled x64 MinHook implementation and trampoline restore.
     assert(MH_Initialize()==MH_OK);
     assert(MH_CreateHook(reinterpret_cast<void*>(&Fixture),reinterpret_cast<void*>(&FixtureHook),reinterpret_cast<void**>(&originalFixture))==MH_OK);
@@ -334,30 +334,30 @@ int main(int argc,char** argv) {
     assert(MH_DisableHook(reinterpret_cast<void*>(&PreviewFixture))==MH_OK && MH_RemoveHook(reinterpret_cast<void*>(&PreviewFixture))==MH_OK);
     assert(MH_DisableHook(reinterpret_cast<void*>(&ClaimFixture))==MH_OK && MH_RemoveHook(reinterpret_cast<void*>(&ClaimFixture))==MH_OK);
     rewardScreen=nullptr;data.enabled=ds::Damage;
-    // Exercise the real floating-text detour with all nine native arguments and
+    // Exercise the real floating-text detour with all ten native arguments and
     // an observed caller address, rather than just testing an arithmetic helper.
     void* ignoredOriginal=nullptr;
     assert(MH_CreateHook(reinterpret_cast<void*>(&FontFixture),reinterpret_cast<void*>(&RecordFontCaller),&ignoredOriginal)==MH_OK);
     assert(MH_EnableHook(reinterpret_cast<void*>(&FontFixture))==MH_OK);
-    InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,&method);assert(fontCaller!=0);
+    InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,13,&method);assert(fontCaller!=0);
     gameBase=fontCaller-(ds::FontCallSites[0].rva+5);
     assert(MH_DisableHook(reinterpret_cast<void*>(&FontFixture))==MH_OK && MH_RemoveHook(reinterpret_cast<void*>(&FontFixture))==MH_OK);
     assert(MH_CreateHook(reinterpret_cast<void*>(&FontFixture),reinterpret_cast<void*>(&OnDamageFont),reinterpret_cast<void**>(&originalDamageFont))==MH_OK);
     assert(MH_EnableHook(reinterpret_cast<void*>(&FontFixture))==MH_OK);
     OnHealthDamage(&dummy,20,&method);assert(damageSeen==70);const auto scaledCount=data.damageHits;
-    InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,&method);
+    InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,13,&method);
     assert(fontDamageSeen==70 && damageSeen==70 && data.damageHits==scaledCount);
-    assert(fontCriticalSeen && fontAdditionalSeen && fontDelaySeen==1.25f && fontPositionSeen==position && fontColorSeen==color && fontSpecialSeen==1400 && methodSeen==&method);
-    InvokeFontFixture(&dummy,20,false,position,color,17,false,0.0f,&method);
-    assert(fontDamageSeen==70 && !fontCriticalSeen && !fontAdditionalSeen && fontDelaySeen==0 && fontSpecialSeen==17 && data.damageHits==scaledCount);
-    ds::Disable(&data);InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,&method);assert(fontDamageSeen==20);
+    assert(fontCriticalSeen && fontAdditionalSeen && fontDelaySeen==1.25f && fontPositionSeen==position && fontColorSeen==color && fontSpecialSeen==1400 && fontStatusSeen==13 && methodSeen==&method);
+    InvokeFontFixture(&dummy,20,false,position,color,17,false,0.0f,24,&method);
+    assert(fontDamageSeen==70 && !fontCriticalSeen && !fontAdditionalSeen && fontDelaySeen==0 && fontSpecialSeen==17 && fontStatusSeen==24 && data.damageHits==scaledCount);
+    ds::Disable(&data);InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,13,&method);assert(fontDamageSeen==20);
     assert(MH_DisableHook(reinterpret_cast<void*>(&FontFixture))==MH_OK && MH_RemoveHook(reinterpret_cast<void*>(&FontFixture))==MH_OK);
-    InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,&method);assert(fontDamageSeen==20);
+    InvokeFontFixture(&dummy,20,true,position,color,1400,true,1.25f,13,&method);assert(fontDamageSeen==20);
     unlockFixture::Tests(data);
     walletFixture::Tests(data);
     runeFixture::Tests(data);
     syncCooldownFixture::Tests(data);
     assert(MH_Uninitialize()==MH_OK);
-    std::cout<<"PASS: reward over 1 million (10.5M soul preview/credit), signed-int balance headroom, zero/full balances, sequential quest credits, 4 native save detours and argument forwarding, native routes, sin total 0..140, settlement preview/claim parity incl. gems, native bonus rounding, no compounded buffers, main-thread refresh without grants, native settlement detours, gains/caps, heartbeat, asset-bound unlocks, floating damage routes + nine-argument detour, no double HP scaling, x64 restore\n";
+    std::cout<<"PASS: reward over 1 million (10.5M soul preview/credit), signed-int balance headroom, zero/full balances, sequential quest credits, 4 native save detours and argument forwarding, native routes, sin total 0..140, settlement preview/claim parity incl. gems, native bonus rounding, no compounded buffers, main-thread refresh without grants, native settlement detours, gains/caps, heartbeat, asset-bound unlocks, floating damage routes + ten-argument detour, no double HP scaling, x64 restore\n";
     OverlaySmokeTest();
 }

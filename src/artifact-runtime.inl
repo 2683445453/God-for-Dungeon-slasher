@@ -388,9 +388,9 @@ void __fastcall OnCharacterEnable(void* self,const void* method){artifactViewerO
 void __fastcall OnCharacterDisable(void* self,const void* method){originalCharacterDisable(self,method);artifactViewerOpen=false;}
 
 void* ArtifactSaveContainer() {
-    if(!initializeMetadata || !getDataController || !dataControllerMethodUsage)return nullptr;
-    initializeMetadata(dataControllerMethodUsage);void* method=nullptr;void* container=nullptr;
-    if(!Field(dataControllerMethodUsage,0,method)||!method)return nullptr;
+    if(!initializeMetadata || !getDataController || !autoSaveControllerMethodUsage)return nullptr;
+    initializeMetadata(autoSaveControllerMethodUsage);void* method=nullptr;void* container=nullptr;
+    if(!Field(autoSaveControllerMethodUsage,0,method)||!method)return nullptr;
     return Field(getDataController(method),0x28,container)?container:nullptr;
 }
 void StampArtifactSave(void* owner,void* container) {

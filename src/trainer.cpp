@@ -70,7 +70,7 @@ bool Verify(const fs::path& dir, std::wstring& error) {
         }
         if (Sha256(dir/L"GameAssembly.dll") != ds::AssemblySha256 ||
             Sha256(dir/L"dungeonslasher_Data"/L"il2cpp_data"/L"Metadata"/L"global-metadata.dat") != ds::MetadataSha256) {
-            error = L"游戏版本尚未适配。当前支持 Steam Build 26917845；未注入或修改游戏。"; return false;
+            error = L"游戏版本尚未适配。当前支持 Steam Build "+std::wstring(ds::SteamBuild)+L"；未注入或修改游戏。"; return false;
         }
     } catch (...) { error = L"无法读取游戏文件，请检查目录和文件权限。"; return false; }
     return true;
@@ -230,7 +230,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR,int) {
             else error=discovery.games.empty()?L"没有正在运行的游戏。请启动游戏，或使用 --check --game-dir 指定只读检查目录。":L"检测到多个游戏进程，请只保留一个。";
         }
         bool ok=error.empty() && Verify(dir,error);
-        Output(ok?L"OK:"+automaticTarget+L" Steam Build 26917845; assembly + metadata SHA256 matched; runtime present.\n":error+L"\n"); return ok?0:1;
+        Output(ok?L"OK:"+automaticTarget+L" Steam Build "+std::wstring(ds::SteamBuild)+L"; assembly + metadata SHA256 matched; runtime present.\n":error+L"\n"); return ok?0:1;
     }
     Handle single(CreateMutexW(nullptr,TRUE,L"Local\\DungeonSlasherTrainer.Controller.v1"));
     if(GetLastError()==ERROR_ALREADY_EXISTS) { if(!probe)MessageBoxW(nullptr,L"修改器正在注入，请稍候。",L"DUNGEON SLASHER",MB_OK); return 2; }
@@ -243,7 +243,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR,int) {
             if(!dir.empty() && !fs::equivalent(dir/L"dungeonslasher.exe",discovery.games.front().executable,pathError))result->error=L"正在运行的游戏与 --game-dir 不一致，或指定的目录不可读取。";
             else result=Connect(discovery.games.front());
         }
-        std::wstring text=result->error.empty()?L"OK: "+std::to_wstring(std::size(ds::Targets))+L" game hooks + "+std::to_wstring(std::size(ds::Helpers))+L" helpers + "+std::to_wstring(std::size(ds::FontCallSites)+std::size(ds::RewardMetadataSites)+std::size(ds::ArtifactSaveSites)+std::size(ds::ArtifactInventoryCalls)+std::size(ds::SkillEquipmentCalls)+std::size(ds::GemSaveSites)+std::size(ds::SkillNormalCalls)+std::size(ds::SkillInventoryCalls))+L" call sites + 67 skill operands verified; available="+std::to_wstring(ds::Read(result->data->available))+L"; enabled="+std::to_wstring(ds::Read(result->data->enabled))+L"; overlay="+std::to_wstring(ds::Read(result->data->overlayState))+L"; PID="+std::to_wstring(result->pid)+L"; directory="+result->identity.executable.parent_path().wstring():result->error;
+        std::wstring text=result->error.empty()?L"OK: "+std::to_wstring(std::size(ds::Targets))+L" game hooks + "+std::to_wstring(std::size(ds::Helpers))+L" helpers + "+std::to_wstring(std::size(ds::FontCallSites)+std::size(ds::SingletonMetadataSites)+std::size(ds::ArtifactSaveSites)+std::size(ds::ArtifactInventoryCalls)+std::size(ds::SkillEquipmentCalls)+std::size(ds::GemSaveSites)+std::size(ds::SkillNormalCalls)+std::size(ds::SkillInventoryCalls))+L" call sites + "+std::to_wstring(std::size(ds::SkillCapacityPatches))+L" skill operands verified; available="+std::to_wstring(ds::Read(result->data->available))+L"; enabled="+std::to_wstring(ds::Read(result->data->enabled))+L"; overlay="+std::to_wstring(ds::Read(result->data->overlayState))+L"; PID="+std::to_wstring(result->pid)+L"; directory="+result->identity.executable.parent_path().wstring():result->error;
         Output(text+L"\n"); if(!report.empty()) { std::ofstream file(report,std::ios::binary); int size=WideCharToMultiByte(CP_UTF8,0,text.c_str(),int(text.size()),nullptr,0,nullptr,nullptr); std::string utf8(size,'\0'); WideCharToMultiByte(CP_UTF8,0,text.c_str(),int(text.size()),utf8.data(),size,nullptr,nullptr); file<<utf8<<"\n"; }
         return result->error.empty()?0:3;
     }

@@ -28,7 +28,7 @@ using GoldGain = void(__fastcall*)(void*, int, bool, bool, const void*);
 using RewardGain = int(__fastcall*)(void*, const void*);
 // Nullable<Vector3> and Color are both 16-byte value types. The Windows x64
 // ABI passes each via a pointer to the caller's value-type temporary.
-using DamageFont = void(__fastcall*)(void*, int, bool, void*, void*, int, bool, float, const void*);
+using DamageFont = void(__fastcall*)(void*, int, bool, void*, void*, int, bool, float, int, const void*);
 Hit originalHit = nullptr;
 EventHit originalEventHit = nullptr;
 StatusHit originalStatusHit = nullptr;
@@ -75,7 +75,7 @@ using CurrencySave = void(__fastcall*)(void*, int, bool, const void*);
 enum class Currency : size_t { Prayer, Soul, Breach, Gem };
 MetadataInit initializeMetadata = nullptr;
 Instance getDataController = nullptr;
-void* dataControllerMethodUsage = nullptr;
+void* dataControllerMethodUsage = nullptr, *autoSaveControllerMethodUsage = nullptr;
 std::array<RewardGain,4> loadCurrency{};
 std::array<CurrencySave,4> originalCurrencySave{};
 GameAction originalSetReward = nullptr, originalGetReward = nullptr, originalClearDisable = nullptr, originalSinUpdate = nullptr;
@@ -109,23 +109,23 @@ void RefillMovement(void* self) {
     if(!self)return;
     if(ds::Active(shared,ds::NoCooldown) && refillWeaponCooldown) {
         float timer=0;int count=0;
-        if(Field(self,0x628,timer) && Field(self,0x630,count) && (timer>0 || count<=0))
+        if(Field(self,0x648,timer) && Field(self,0x650,count) && (timer>0 || count<=0))
             refillWeaponCooldown(self,nullptr);
     }
     if(ds::Active(shared,ds::InfiniteDash) && getMaxDashCount) {
         int current=0;
-        if(Field(self,0x638,current)) {
+        if(Field(self,0x658,current)) {
             const int maximum=getMaxDashCount(self,nullptr);
-            if(maximum>0 && current<maximum && WriteField(self,0x638,maximum))InterlockedIncrement64(&shared->dashRefills);
+            if(maximum>0 && current<maximum && WriteField(self,0x658,maximum))InterlockedIncrement64(&shared->dashRefills);
         }
     }
     if(ds::Active(shared,ds::InfiniteJump) && encodeMovementInt && decodeMovementInt) {
         ObscuredIntBytes current{};
-        if(Field(self,0x4cc,current) && decodeMovementInt(&current,nullptr)<=0) {
+        if(Field(self,0x4ec,current) && decodeMovementInt(&current,nullptr)<=0) {
             ObscuredIntBytes refill{};
             // Construct a valid encrypted integer; never overwrite ciphertext
             // with a plain int or invoke the reset's eventInGround callbacks.
-            if(encodeMovementInt(&refill,1,nullptr)==&refill && WriteField(self,0x4cc,refill))InterlockedIncrement64(&shared->jumpRefills);
+            if(encodeMovementInt(&refill,1,nullptr)==&refill && WriteField(self,0x4ec,refill))InterlockedIncrement64(&shared->jumpRefills);
         }
     }
 }
@@ -229,11 +229,11 @@ int DamageFontValue(int damage, uintptr_t caller) {
     return damage;
 }
 __declspec(noinline) void __fastcall OnDamageFont(void* self, int damage, bool critical, void* position,
-    void* color, int specialID, bool additional, float delay, const void* method) {
+    void* color, int specialID, bool additional, float delay, int statusType, const void* method) {
     const uintptr_t caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
     // This changes presentation only. Never call DamageValue/health hooks here,
     // or rewrite shared last-hit counters: rendering may query a hit repeatedly.
-    originalDamageFont(self, DamageFontValue(damage, caller), critical, position, color, specialID, additional, delay, method);
+    originalDamageFont(self, DamageFontValue(damage, caller), critical, position, color, specialID, additional, delay, statusType, method);
 }
 void __fastcall OnGold(void* self, int amount, bool ignoreMore, bool ignoreMag, const void* method) {
     if (amount > 0 && ds::Active(shared, ds::Gold)) {
@@ -448,8 +448,8 @@ DWORD WINAPI Worker(void*) {
     for (const auto& source : ds::FontCallSites) if (!matches(source)) {
         Fail(11, L"伤害浮字调用点校验失败；未启用任何修改。"); return 11;
     }
-    for (const auto& source : ds::RewardMetadataSites) if (!matches(source)) {
-        Fail(11, L"奖励余额接口调用点校验失败；未启用任何修改。"); return 11;
+    for (const auto& source : ds::SingletonMetadataSites) if (!matches(source)) {
+        Fail(11, L"游戏控制器接口调用点校验失败；未启用任何修改。"); return 11;
     }
     for (const auto& source : ds::ArtifactSaveSites) if (!matches(source)) {
         Fail(11, L"圣器续局接口调用点校验失败；未启用任何修改。"); return 11;
@@ -480,6 +480,7 @@ DWORD WINAPI Worker(void*) {
     initializeMetadata = reinterpret_cast<MetadataInit>(base + ds::Helpers[4].rva);
     getDataController = reinterpret_cast<Instance>(base + ds::Helpers[5].rva);
     dataControllerMethodUsage = base + ds::DataControllerMethodUsageRva;
+    autoSaveControllerMethodUsage = base + ds::AutoSaveControllerMethodUsageRva;
     for (size_t i=0;i<loadCurrency.size();++i) loadCurrency[i]=reinterpret_cast<RewardGain>(base + ds::Helpers[6+i].rva);
     getMaxDashCount = reinterpret_cast<RewardGain>(base + ds::Helpers[10].rva);
     encodeMovementInt = reinterpret_cast<EncodeInt>(base + ds::Helpers[11].rva);

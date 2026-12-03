@@ -159,8 +159,8 @@ void ArtifactTests(ds::Shared& data,const void* method) {
     constructArtifact=ArtiConstructor;getArtifactManager=ArtiInstance;cloneArtifactBox=ArtiClone;componentTransform=ArtiTransform;componentGameObject=ArtiGame;
     getTypeComponent=ArtiGetComponent;addTypeComponent=ArtiAddComponent;destroyArtifactObject=ArtiDestroy;originalEquipValidate=ArtiValidate;originalEquipInit=originalViewerEquipInit=ArtiEquipFixture;
     originalArtifactSet=ArtiSetFixture;originalArtifactUpdate=ArtiUpdateFixture;originalArtifactLoad=ArtiLoadFixture;originalArtifactSaveStates=ArtiSaveStatesFixture;originalAutoSave=ArtiAutoSaveFixture;
-    auto oldMetadata=initializeMetadata;auto oldController=getDataController;void* oldUsage=dataControllerMethodUsage;uintptr_t oldBase=gameBase;
-    void* usage=reinterpret_cast<void*>(0x96);dataControllerMethodUsage=&usage;initializeMetadata=ArtiMetadata;getDataController=ArtiControllerInstance;
+    auto oldMetadata=initializeMetadata;auto oldController=getDataController;void* oldUsage=autoSaveControllerMethodUsage;uintptr_t oldBase=gameBase;
+    void* usage=reinterpret_cast<void*>(0x96);autoSaveControllerMethodUsage=&usage;initializeMetadata=ArtiMetadata;getDataController=ArtiControllerInstance;
     data.state=ds::Ready;data.available=ds::All;data.clientHeartbeat=LONG(GetTickCount());data.enabled=0;data.artifactSlots=12;
     void* owner=ArtiSetup();auto original=ArtiItems(owner);Put(original[0],0x14,100);Put(original[0],0x1c,4);Put(original[7],0x14,200);Put(original[19],0x14,201);
     assert(!ApplyArtifactCapacity(owner) && ArtiItems(owner)==original && ArtiInt(owner,0xac)==7);
@@ -300,7 +300,7 @@ void ArtifactTests(ds::Shared& data,const void* method) {
     assert(!ds::artifacts::LoadCapacity(0x4453ff06,physical,native));assert(!ds::artifacts::LoadCapacity(0x44531408,physical,native));
     artifactSaveHint.Reset();artifactLayouts.clear();artifactVisuals.clear();assert(artiRoots.empty());artifactApi={};artiMemory.clear();artiMethods.clear();artifactTracking={};artifactPlayUiClass=nullptr;artiPlayUi=nullptr;
     getArtifactManager=nullptr;constructArtifact=nullptr;data.enabled=0;data.clientHeartbeat=LONG(GetTickCount());
-    initializeMetadata=oldMetadata;getDataController=oldController;dataControllerMethodUsage=oldUsage;gameBase=oldBase;
+    initializeMetadata=oldMetadata;getDataController=oldController;autoSaveControllerMethodUsage=oldUsage;gameBase=oldBase;
     std::cout<<"PASS: artifact 6..50 limits, transactional managed-list growth/shrink, equipment/inventory indices and object/counter preservation, occupied-tail/open-UI deferral incl. pre-attach windows, stale restore, allocation rollback, 64-bit GC handles, native UI pool/callback indices/grid fit, icon margins/text/font scaling, scaled clone normalization and original root anchors/geometry/style restore, expanded resume preview icons, save metadata and native/custom seventh slots, native resume/reset, invalid save autosave guard/retry, 4 real x64 detours and argument forwarding; isolated fixtures only\n";
 }
 }

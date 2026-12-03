@@ -55,11 +55,11 @@ def main():
             records.append((row["name"], rva))
             if name == "wallet-profile.inl" and row["name"] and "/" in row["name"]:
                 wallet_records.append((row["name"], rva))
-    assert len(records) == 302, f"Expected full r27 profile, got {len(records)} records"
+    assert len(records) == 299, f"Expected full r28 profile, got {len(records)} records"
     assert len(wallet_records) == 55
     capacity_profile = (ROOT / "src/capacity-profile.inl").read_text(encoding="utf-8")
     operands = list(re.finditer(r'\{0x([0-9a-f]+),(\d+),(\d+),(-?\d+),-?\d+,\{', capacity_profile))
-    assert len(operands) == 68
+    assert len(operands) == 64
     for operand in operands:
         at, offset, width, value = int(operand[1],16), int(operand[2]), int(operand[3]), int(operand[4])
         assert width in (1,4) and int.from_bytes(data(at+offset,width),"little",signed=True) == value, f"Capacity operand mismatch at {at:x}"
@@ -75,20 +75,22 @@ def main():
 
     for name in ("ArtifactSaveCallRva", "RunGemSaveCallRva"):
         value = int(re.search(name+r' = 0x([0-9a-f]+)', profile)[1], 16)
-        expected = sites["DataController.AutoSave.ArtifactState" if name.startswith("Artifact") else "ClearScreen.GetClearReward.RunGem"]
+        expected = sites["AutoSaveDataController.AutoSave.ArtifactState" if name.startswith("Artifact") else "ClearScreen.GetClearReward.RunGem"]
         assert value == expected
-    near_call(sites["DataController.AutoSave.ArtifactState"],sites["ArtifactManager.GetArtifactStatesForAutoSave"])
+    near_call(sites["AutoSaveDataController.AutoSave.ArtifactState"],sites["ArtifactManager.GetArtifactStatesForAutoSave"])
     for name in ("ClearScreen.GetClearReward.RunGem","ClearScreen.GetClearReward.QuestGem"):
         near_call(sites[name],sites["DataController.SaveGem/2"])
     for array, getter in (("ArtifactInventoryCalls","CapacitySix.Scoped"),("SkillNormalCalls","CapacitySix.Scoped"),("SkillInventoryCalls","CapacitySix.Scoped"),("SkillEquipmentCalls","CapacityEight.Scoped")):
         block = re.search(array+r'\[\] = \{(.*?)\n\};',capacity_profile,re.S)[1]
         for row in expression.finditer(block):
             near_call(int(row["rva"],16),sites[getter])
-    lea = sites["ClearScreen.DataControllerMetadata"]
-    usage = lea+7+struct.unpack("<i", data(lea+3,4))[0]
-    assert data(lea,3) == b"\x48\x8d\x0d"
-    near_call(lea+7,sites["InitializeRuntimeMetadata"])
-    assert usage == int(re.search(r'DataControllerMethodUsageRva = 0x([0-9a-f]+)', profile)[1],16)
+    for name, constant in (("ClearScreen.DataControllerMetadata", "DataControllerMethodUsageRva"),
+                           ("UI_LoadAutoSaveData.AutoSaveControllerMetadata", "AutoSaveControllerMethodUsageRva")):
+        lea = sites[name]
+        usage = lea+7+struct.unpack("<i", data(lea+3,4))[0]
+        assert data(lea,3) == b"\x48\x8d\x0d"
+        near_call(lea+7,sites["InitializeRuntimeMetadata"])
+        assert usage == int(re.search(constant+r' = 0x([0-9a-f]+)', profile)[1],16)
     for name in (n for n in sites if n and n.endswith("damageFont")):
         at = sites[name]
         near_call(at,sites["Monster.MakeDamageFont"])
@@ -116,16 +118,17 @@ def main():
         def field(type_name, name, offset):
             block = re.search(r'(?m)^public (?:abstract )?class '+re.escape(type_name)+r'(?=[: <])[^\n]*\n\{(.*?)^\}',dump,re.S|re.M)[1]
             assert re.search(r'\b'+re.escape(name)+r'; // 0x'+f'{offset:X}'+r'\b',block), (type_name,name,offset)
-        for name, offset in (("NowDashCount",0x638),("moreJumpCount",0x4cc),("weaponSkillCoolTime",0x628),("nowWeaponSkillCount",0x630)):
+        for name, offset in (("NowDashCount",0x658),("moreJumpCount",0x4ec),("weaponSkillCoolTime",0x648),("nowWeaponSkillCount",0x650)):
             field("PlayerMovement",name,offset)
         for name, offset in (("SkillAutoSaveData",0x1cc0),("skillHasteDict",0x1cc8),("ArtifactAutoSaveData",0x1ce0),("ArtifactNum",0x1ce8),("ArtifactStates",0x1cf0)):
             field("AutoSaveDataContainer",name,offset)
+        field("AutoSaveDataController","asdc",0x28)
         field("Skills","SkillCooldown",0x70)
         field("PlayerData","getGem",0x228)
         field("Delegate","method_ptr",0x10)
         field("Delegate","m_target",0x20)
         assert "public const CharacterName Slime = 22;" in dump
-    print(f"PASS: exact build hashes, {len(records)} native prefixes, 68 capacity operands and scoped/native callees, {len(required)} IL2CPP exports, actual challenge RNG call/compare" + (", 55 wallet overload signatures, catalog namespaces and save fields" if args.dump else ""))
+    print(f"PASS: exact build hashes, {len(records)} native prefixes, 64 capacity operands and scoped/native callees, {len(required)} IL2CPP exports, actual challenge RNG call/compare" + (", 55 wallet overload signatures, catalog namespaces and save fields" if args.dump else ""))
 
 
 if __name__ == "__main__":

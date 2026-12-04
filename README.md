@@ -1,6 +1,6 @@
 # God for DUNGEON SLASHER
 
-《DUNGEON SLASHER》Windows Steam 版中文修改器。当前版本 **r28**，适配 **Steam Build 27082877**。
+《DUNGEON SLASHER》Windows Steam 版中文修改器。当前版本 **r29**，适配 **Steam Build 27111703**。
 
 [下载已发布版本](https://github.com/2683445453/God-for-Dungeon-slasher/releases/latest)
 
@@ -32,7 +32,7 @@ python -m pip install UnityPy==1.25.4
 ./build.ps1 -GameDirectory 'D:\SteamLibrary\steamapps\common\DUNGEON SLASHER'
 ```
 
-生成文件位于 `dist/dungeon-slasher-r28`，压缩包为 `dist/dungeon-slasher-r28.zip`。构建时从本机安装的游戏中提取原生界面资源到 `native-ui.bin`；资源不进入源码。源码构建可使用 `-SkipGameCheck`，没有本地资源缓存时使用备用样式。
+生成文件位于 `dist/dungeon-slasher-r29`，压缩包为 `dist/dungeon-slasher-r29.zip`。构建时从本机安装的游戏中提取原生界面资源到 `native-ui.bin`；资源不进入源码。源码构建可使用 `-SkipGameCheck`，没有本地资源缓存时使用备用样式。
 
 [更新日志](CHANGELOG.md) · [功能说明](docs/使用说明.txt) · [发布指南](docs/RELEASING.md)
 

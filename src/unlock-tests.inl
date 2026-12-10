@@ -78,7 +78,7 @@ void Tests(ds::Shared& state) {
     RefList(skillTable,skillArray,skillRows);RefList(artifactTable,artifactArray,artifactRows);
     for(int i=0;i<6;++i){Put(skillRows[i].data(),0x10,(i+1)*10);Put(artifactRows[i].data(),0x10,i+1);}
     Put(skillRows[3].data(),0x10,31);Put(skillRows[4].data(),0x14,true);Put(skillRows[5].data(),0x10,30);
-    Put(artifactRows[3].data(),0xc0,true);Put(artifactRows[4].data(),0x10,0);Put(artifactRows[5].data(),0x10,3);
+    Put(artifactRows[3].data(),0xcc,true);Put(artifactRows[4].data(),0x10,0);Put(artifactRows[5].data(),0x10,3);
     IntList(skillList,skillIds);IntList(artifactList,artifactIds);Put(manager.data(),0x28,static_cast<void*>(skillList.data()));Put(manager.data(),0x30,static_cast<void*>(artifactList.data()));
     skillStates.fill(3);artifactStates.fill(0);skillStates[1]=artifactStates[1]=2;
     state.state=ds::Ready;state.available=ds::All;state.enabled=0;state.clientHeartbeat=LONG(GetTickCount());state.unlockStatus=0;

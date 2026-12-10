@@ -55,11 +55,11 @@ def main():
             records.append((row["name"], rva))
             if name == "wallet-profile.inl" and row["name"] and "/" in row["name"]:
                 wallet_records.append((row["name"], rva))
-    assert len(records) == 299, f"Expected full r29 profile, got {len(records)} records"
+    assert len(records) == 297, f"Expected full r30 profile, got {len(records)} records"
     assert len(wallet_records) == 55
     capacity_profile = (ROOT / "src/capacity-profile.inl").read_text(encoding="utf-8")
     operands = list(re.finditer(r'\{0x([0-9a-f]+),(\d+),(\d+),(-?\d+),-?\d+,\{', capacity_profile))
-    assert len(operands) == 64
+    assert len(operands) == 62
     for operand in operands:
         at, offset, width, value = int(operand[1],16), int(operand[2]), int(operand[3]), int(operand[4])
         assert width in (1,4) and int.from_bytes(data(at+offset,width),"little",signed=True) == value, f"Capacity operand mismatch at {at:x}"
@@ -122,13 +122,14 @@ def main():
             field("PlayerMovement",name,offset)
         for name, offset in (("SkillAutoSaveData",0x1cc0),("skillHasteDict",0x1cc8),("ArtifactAutoSaveData",0x1ce0),("ArtifactNum",0x1ce8),("ArtifactStates",0x1cf0)):
             field("AutoSaveDataContainer",name,offset)
+        field("ArtifactData","CantDrop",0xcc)
         field("AutoSaveDataController","asdc",0x28)
         field("Skills","SkillCooldown",0x70)
         field("PlayerData","getGem",0x228)
         field("Delegate","method_ptr",0x10)
         field("Delegate","m_target",0x20)
         assert "public const CharacterName Slime = 22;" in dump
-    print(f"PASS: exact build hashes, {len(records)} native prefixes, 64 capacity operands and scoped/native callees, {len(required)} IL2CPP exports, actual challenge RNG call/compare" + (", 55 wallet overload signatures, catalog namespaces and save fields" if args.dump else ""))
+    print(f"PASS: exact build hashes, {len(records)} native prefixes, {len(operands)} capacity operands and scoped/native callees, {len(required)} IL2CPP exports, actual challenge RNG call/compare" + (", 55 wallet overload signatures, catalog namespaces and save fields" if args.dump else ""))
 
 
 if __name__ == "__main__":

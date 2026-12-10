@@ -2,6 +2,7 @@
 #include "MinHook.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "vendor/imgui_impl_dx11.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
@@ -42,10 +43,10 @@ void OverlaySmokeTest() {
     assert(SUCCEEDED(chain->Present(0,0)) && state.overlayState==2 && state.panelVisible==1 && state.overlayFrames==1);
     state.clientHeartbeat=LONG(GetTickCount());assert(SUCCEEDED(chain->Present(0,0)) && state.overlayFrames==2);
     ComPtr<ID3D11RenderTargetView> restored;context->OMGetRenderTargets(1,&restored,nullptr);assert(restored.Get()==target.Get());restored.Reset();
-    // Inspect the unlock controls below the fold in the actual rendered
-    // panel. This remains a hidden WARP fixture, without desktop input.
+    // Scroll the first category to its end in the actual rendered panel.
+    // This remains a hidden WARP fixture, without desktop input.
     auto* panel=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");assert(panel && panel->DC.ChildWindows.Size==2);
-    auto* common=panel->DC.ChildWindows[1];assert(common->ScrollMax.y>0 && panel->ScrollMax.y==0);
+    auto* common=panel->DC.ChildWindows[1];assert(panel->ScrollMax.y==0);
     ImGui::SetScrollY(common,common->ScrollMax.y);context->ClearRenderTargetView(view,clear);state.clientHeartbeat=LONG(GetTickCount());
     assert(SUCCEEDED(chain->Present(0,0))&&state.overlayFrames==3);
     D3D11_TEXTURE2D_DESC texture{};buffer->GetDesc(&texture);texture.Usage=D3D11_USAGE_STAGING;texture.BindFlags=0;texture.CPUAccessFlags=D3D11_CPU_ACCESS_READ;texture.MiscFlags=0;
@@ -98,7 +99,11 @@ void OverlaySmokeTest() {
     state.challengeNormalChance=1000;state.challengeBossChance=5000;state.challengeQuantity=3;state.enabled|=ds::RuneMaximum|ds::ChallengeRate|ds::ChallengeQuantity;
     state.walletSelection=0;state.walletTargets[0]=100000;state.walletReadIndex=0;state.walletReadStatus=1;state.walletBalance=INT_MIN;
     state.enabled|=ds::NoCooldown|ds::AutoRetry;
-    for(int tabIndex:{0,1,2,3,4}) {
+    // One preview per sidebar category, in sidebar order.
+    const wchar_t* previews[]={L"panel-combat.bmp",L"panel-income.bmp",L"panel-capacity.bmp",L"panel-unlocks.bmp",
+        L"panel-runes.bmp",L"panel-wallet.bmp",L"panel-settings.bmp"};
+    const int pageCount=int(std::size(previews));
+    for(int tabIndex=0;tabIndex<pageCount;++tabIndex) {
         auto* root=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");assert(root);
         root->StateStorage.SetInt(root->GetID("Page"),tabIndex);
         for(auto* child:root->DC.ChildWindows)ImGui::SetScrollY(child,0);
@@ -114,7 +119,7 @@ void OverlaySmokeTest() {
             bytes[to]=from[2];bytes[to+1]=from[1];bytes[to+2]=from[0];bytes[to+3]=255;
         }
         previewContext->Unmap(previewStaging.Get(),0);
-        auto tabFile=file.parent_path()/(tabIndex==0?L"panel-common.bmp":tabIndex==1?L"panel-capacity.bmp":tabIndex==2?L"panel-unlocks.bmp":tabIndex==3?L"panel-runes.bmp":L"panel-wallet.bmp");
+        auto tabFile=file.parent_path()/previews[tabIndex];
         BITMAPFILEHEADER bmp{};bmp.bfType=0x4d42;bmp.bfOffBits=sizeof(bmp)+sizeof(BITMAPINFOHEADER);bmp.bfSize=bmp.bfOffBits+DWORD(bytes.size());
         BITMAPINFOHEADER layout{};layout.biSize=sizeof(layout);layout.biWidth=LONG(previewDesc.Width);layout.biHeight=LONG(previewDesc.Height);layout.biPlanes=1;layout.biBitCount=32;
         std::ofstream capture(tabFile,std::ios::binary);capture.write(reinterpret_cast<char*>(&bmp),sizeof(bmp));capture.write(reinterpret_cast<char*>(&layout),sizeof(layout));capture.write(reinterpret_cast<char*>(bytes.data()),bytes.size());assert(capture.good());
@@ -127,7 +132,7 @@ void OverlaySmokeTest() {
         ImGui::NewFrame();ds::DrawPanel(&state);ImGui::Render();
     };
     for(ImVec2 screen:{ImVec2(800,600),ImVec2(1280,720),ImVec2(1920,1080),ImVec2(2560,1600)}) {
-        for(int page=0;page<5;++page) {
+        for(int page=0;page<pageCount;++page) {
             auto* root=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");
             root->StateStorage.SetInt(root->GetID("Page"),page);
             layoutFrame(screen);layoutFrame(screen);
@@ -138,12 +143,67 @@ void OverlaySmokeTest() {
     }
     auto* root=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");
     auto* nav=root->DC.ChildWindows[0];
-    const ImVec2 click(nav->Pos.x+60,nav->Pos.y+30);
-    io.AddMousePosEvent(click.x,click.y);layoutFrame(ImVec2(2560,1600));
-    io.AddMouseButtonEvent(0,true);layoutFrame(ImVec2(2560,1600));
-    io.AddMouseButtonEvent(0,false);layoutFrame(ImVec2(2560,1600));
-    assert(root->StateStorage.GetInt(root->GetID("Page"))==0);
-    std::cout<<"PASS: five native-style categories, sidebar mouse activation, 800x600/720p/1080p/1600p layout and viewport bounds\n";
+    const ImVec2 large(2560,1600);
+    auto clickAt=[&](ImVec2 point) {
+        io.AddMousePosEvent(point.x,point.y);layoutFrame(large);
+        io.AddMouseButtonEvent(0,true);layoutFrame(large);
+        io.AddMouseButtonEvent(0,false);layoutFrame(large);
+        return root->StateStorage.GetInt(root->GetID("Page"));
+    };
+    // Click down the whole sidebar: every category is reachable, in order.
+    std::vector<int> reached;
+    for(float y=nav->Pos.y+4;y<nav->Pos.y+nav->Size.y;y+=12) {
+        const int page=clickAt(ImVec2(nav->Pos.x+60,y));
+        if(reached.empty() || reached.back()!=page)reached.push_back(page);
+    }
+    assert((reached==std::vector<int>{0,1,2,3,4,5,6}));
+    assert(clickAt(ImVec2(nav->Pos.x+60,nav->Pos.y+30))==0);
+    std::cout<<"PASS: seven native-style categories, sidebar mouse activation in order, 800x600/720p/1080p/1600p layout and viewport bounds\n";
+    // Compare the pixels inside the same switch before hover, during hover,
+    // while held, and in the frame in which the click changes its state.
+    const ImVec2 switchScreen(float(previewDesc.Width),float(previewDesc.Height));
+    io.MouseDrawCursor=false;
+    io.AddMousePosEvent(0,0);layoutFrame(switchScreen);layoutFrame(switchScreen);
+    auto* features=root->DC.ChildWindows[1];ImGui::SetScrollY(features,0);layoutFrame(switchScreen);
+    const ImVec2 start=features->DC.CursorStartPos;
+    const ImGuiID god=features->GetID("无敌");
+    // A section title precedes the first switch; find the switch's top edge.
+    ImVec2 mouse(start.x+18,-1);
+    for(float y=start.y;y<start.y+200 && mouse.y<0;y+=1) {
+        io.AddMousePosEvent(mouse.x,y);layoutFrame(switchScreen);
+        if(ImGui::GetCurrentContext()->HoveredId==god)mouse.y=y+18;
+    }
+    assert(mouse.y>0);
+    io.AddMousePosEvent(0,0);layoutFrame(switchScreen);
+    ID3D11RenderTargetView* switchTarget=previewView.Get();
+    previewContext->OMSetRenderTargets(1,&switchTarget,nullptr);
+    auto switchPixels=[&] {
+        previewContext->ClearRenderTargetView(switchTarget,clear);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        previewContext->CopyResource(previewStaging.Get(),previewBuffer.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        assert(SUCCEEDED(previewContext->Map(previewStaging.Get(),0,D3D11_MAP_READ,0,&mapped)));
+        std::vector<unsigned char> pixels;
+        for(int y=int(mouse.y)-7;y<int(mouse.y)+7;++y) {
+            const auto* row=static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch+(int(mouse.x)-7)*4;
+            pixels.insert(pixels.end(),row,row+14*4);
+        }
+        previewContext->Unmap(previewStaging.Get(),0);
+        return pixels;
+    };
+    assert(state.enabled&ds::God);
+    const auto enabledPixels=switchPixels();
+    io.AddMousePosEvent(mouse.x,mouse.y);layoutFrame(switchScreen);
+    assert(ImGui::GetCurrentContext()->HoveredId==god && switchPixels()==enabledPixels);
+    io.AddMouseButtonEvent(0,true);layoutFrame(switchScreen);
+    assert(ImGui::GetActiveID()==god && switchPixels()==enabledPixels);
+    io.AddMouseButtonEvent(0,false);layoutFrame(switchScreen);
+    const auto disabledPixels=switchPixels();
+    assert(!(state.enabled&ds::God) && disabledPixels!=enabledPixels);
+    io.AddMousePosEvent(0,0);layoutFrame(switchScreen);
+    assert(switchPixels()==disabledPixels);
+    previewContext->OMSetRenderTargets(0,nullptr,nullptr);
+    std::cout<<"PASS: switch stays visible on hover/press and updates on click\n";
     previewView.Reset();previewStaging.Reset();previewBuffer.Reset();previewContext.Reset();previewDevice.Reset();
     ds::RemoveOverlayHooks();assert(MH_Uninitialize()==MH_OK);
     replacement.Reset();

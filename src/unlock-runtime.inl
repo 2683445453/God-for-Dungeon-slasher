@@ -25,7 +25,7 @@ bool CatalogUnlockIds(void* list,bool skills,std::vector<int>& ids) {
     for(int i=0;i<count;++i) {
         void* data=nullptr;int id=0;bool excluded=true;
         if(!Field(array,0x20+sizeof(void*)*i,data) || !Field(data,0x10,id) ||
-           !Field(data,skills?0x14:0xc0,excluded))return false;
+           !Field(data,skills?0x14:0xcc,excluded))return false;
         if(excluded || id<=0 || id>1000000)continue;
         // Table skill IDs are baseID * 10 + modID; unlock keys use baseID.
         // Only the base row represents an independently unlockable skill.

@@ -55,7 +55,7 @@ def main():
             records.append((row["name"], rva))
             if name == "wallet-profile.inl" and row["name"] and "/" in row["name"]:
                 wallet_records.append((row["name"], rva))
-    assert len(records) == 297, f"Expected full r31 profile, got {len(records)} records"
+    assert len(records) == 297, f"Expected full r32 profile, got {len(records)} records"
     assert len(wallet_records) == 55
     capacity_profile = (ROOT / "src/capacity-profile.inl").read_text(encoding="utf-8")
     operands = list(re.finditer(r'\{0x([0-9a-f]+),(\d+),(\d+),(-?\d+),-?\d+,\{', capacity_profile))
@@ -120,8 +120,11 @@ def main():
             assert re.search(r'\b'+re.escape(name)+r'; // 0x'+f'{offset:X}'+r'\b',block), (type_name,name,offset)
         for name, offset in (("NowDashCount",0x658),("moreJumpCount",0x4ec),("weaponSkillCoolTime",0x648),("nowWeaponSkillCount",0x650)):
             field("PlayerMovement",name,offset)
-        for name, offset in (("SkillAutoSaveData",0x1cc0),("skillHasteDict",0x1cc8),("ArtifactAutoSaveData",0x1ce0),("ArtifactNum",0x1ce8),("ArtifactStates",0x1cf0)):
+        for name, offset in (("SkillAutoSaveData",0x1cc8),("skillHasteDict",0x1cd0),("ArtifactAutoSaveData",0x1ce8),("ArtifactNum",0x1cf0),("ArtifactStates",0x1cf8)):
             field("AutoSaveDataContainer",name,offset)
+            if name in ("SkillAutoSaveData", "ArtifactAutoSaveData", "ArtifactNum"):
+                declared = re.search(r'\b'+name+r' = (0x[0-9a-f]+);', profile)
+                assert declared and int(declared[1], 16) == offset, ("AutoSaveOffset", name, offset)
         field("ArtifactData","CantDrop",0xcc)
         field("AutoSaveDataController","asdc",0x28)
         field("Skills","SkillCooldown",0x70)

@@ -16,9 +16,9 @@ int MovementDecode(ObscuredIntBytes* value,const void* method) {
     int key=0, encrypted=0; memcpy(&key,value->bytes,4); memcpy(&encrypted,value->bytes+4,4); return encrypted^key;
 }
 int MovementMaximum(void* self,const void* method) { assert(self==movementBody && !method); return movementMaximum; }
-void SetJumpBudget(int value) { ObscuredIntBytes raw{}; assert(MovementEncode(&raw,value,nullptr)==&raw); Put(movementBody,0x4ec,raw); }
-int JumpBudget() { ObscuredIntBytes raw{}; assert(Field(movementBody,0x4ec,raw)); return MovementDecode(&raw,nullptr); }
-int DashBudget() { int count=0; assert(Field(movementBody,0x658,count)); return count; }
+void SetJumpBudget(int value) { ObscuredIntBytes raw{}; assert(MovementEncode(&raw,value,nullptr)==&raw); Put(movementBody,0x4fc,raw); }
+int JumpBudget() { ObscuredIntBytes raw{}; assert(Field(movementBody,0x4fc,raw)); return MovementDecode(&raw,nullptr); }
+int DashBudget() { int count=0; assert(Field(movementBody,0x670,count)); return count; }
 __declspec(noinline) void MovementLateFixture(void* self,const void* method) {
     ++movementLateCalls; movementSelf=self; movementMethod=method;
     // Original frame work must still execute, without being undone by refill.
@@ -26,15 +26,15 @@ __declspec(noinline) void MovementLateFixture(void* self,const void* method) {
 }
 __declspec(noinline) void MovementDashFixture(void* self,bool useCount,const void* method) {
     ++movementDashCalls; movementSelf=self; movementMethod=method; movementUseCount=useCount;
-    if(useCount) { int count=0; assert(Field(self,0x658,count)); assert(WriteField(self,0x658,count-1)); }
+    if(useCount) { int count=0; assert(Field(self,0x670,count)); assert(WriteField(self,0x670,count-1)); }
 }
 __declspec(noinline) bool MovementReadyFixture(void* self,const void* method) {
     ++movementCheckCalls; movementSelf=self; movementMethod=method; return movementNativeReady;
 }
 void ResetMovement(int dash,int jump) {
-    memset(movementBody,0x6d,sizeof(movementBody)); SetJumpBudget(jump); Put(movementBody,0x658,dash); Put(movementBody,0x958,0);
-    Put(movementBody,0x65c,3.75f); Put(movementBody,0x908,7.5f);
-    Put(movementBody,0x468,false); // Refill must not force the canDash state.
+    memset(movementBody,0x6d,sizeof(movementBody)); SetJumpBudget(jump); Put(movementBody,0x670,dash); Put(movementBody,0x958,0);
+    Put(movementBody,0x674,3.75f); Put(movementBody,0x920,7.5f);
+    Put(movementBody,0x480,false); // Refill must not force the canDash state.
 }
 void MovementTests(ds::Shared& data,const void* method) {
     data.state=ds::Ready; data.available=ds::All; data.clientHeartbeat=LONG(GetTickCount());
@@ -47,7 +47,7 @@ void MovementTests(ds::Shared& data,const void* method) {
     // Every byte except the two budgets must remain untouched, including
     // encrypted state flags, gravity, velocity, animation timers and cooldown.
     for(size_t i=0;i<sizeof(movementBody);++i)
-        if(!(i>=0x4ec && i<0x500) && !(i>=0x658 && i<0x65c))assert(movementBody[i]==before[i]);
+        if(!(i>=0x4fc && i<0x510) && !(i>=0x670 && i<0x674))assert(movementBody[i]==before[i]);
     const auto dashRefills=data.dashRefills, jumpRefills=data.jumpRefills;
     const int encodes=movementEncodes;
     RefillMovement(movementBody); assert(data.dashRefills==dashRefills && data.jumpRefills==jumpRefills && movementEncodes==encodes);

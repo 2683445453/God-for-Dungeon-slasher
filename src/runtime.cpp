@@ -109,23 +109,23 @@ void RefillMovement(void* self) {
     if(!self)return;
     if(ds::Active(shared,ds::NoCooldown) && refillWeaponCooldown) {
         float timer=0;int count=0;
-        if(Field(self,0x648,timer) && Field(self,0x650,count) && (timer>0 || count<=0))
+        if(Field(self,0x660,timer) && Field(self,0x668,count) && (timer>0 || count<=0))
             refillWeaponCooldown(self,nullptr);
     }
     if(ds::Active(shared,ds::InfiniteDash) && getMaxDashCount) {
         int current=0;
-        if(Field(self,0x658,current)) {
+        if(Field(self,0x670,current)) {
             const int maximum=getMaxDashCount(self,nullptr);
-            if(maximum>0 && current<maximum && WriteField(self,0x658,maximum))InterlockedIncrement64(&shared->dashRefills);
+            if(maximum>0 && current<maximum && WriteField(self,0x670,maximum))InterlockedIncrement64(&shared->dashRefills);
         }
     }
     if(ds::Active(shared,ds::InfiniteJump) && encodeMovementInt && decodeMovementInt) {
         ObscuredIntBytes current{};
-        if(Field(self,0x4ec,current) && decodeMovementInt(&current,nullptr)<=0) {
+        if(Field(self,0x4fc,current) && decodeMovementInt(&current,nullptr)<=0) {
             ObscuredIntBytes refill{};
             // Construct a valid encrypted integer; never overwrite ciphertext
             // with a plain int or invoke the reset's eventInGround callbacks.
-            if(encodeMovementInt(&refill,1,nullptr)==&refill && WriteField(self,0x4ec,refill))InterlockedIncrement64(&shared->jumpRefills);
+            if(encodeMovementInt(&refill,1,nullptr)==&refill && WriteField(self,0x4fc,refill))InterlockedIncrement64(&shared->jumpRefills);
         }
     }
 }

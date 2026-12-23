@@ -215,8 +215,8 @@ void Output(const std::wstring& text) {
 }
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR,int) {
-    int argc=0; auto** args=CommandLineToArgvW(GetCommandLineW(),&argc); fs::path dir, report; bool check=false,probe=false;
-    for(int i=1;i<argc;++i) { if(wcscmp(args[i],L"--check")==0)check=true; else if(wcscmp(args[i],L"--probe")==0)probe=true; else if(wcscmp(args[i],L"--game-dir")==0 && i+1<argc)dir=args[++i]; else if(wcscmp(args[i],L"--report")==0 && i+1<argc)report=args[++i]; }
+    int argc=0; auto** args=CommandLineToArgvW(GetCommandLineW(),&argc); fs::path dir, report; bool check=false,probe=false,skins=false;
+    for(int i=1;i<argc;++i) { if(wcscmp(args[i],L"--check")==0)check=true; else if(wcscmp(args[i],L"--probe-skins")==0)skins=probe=true; else if(wcscmp(args[i],L"--probe")==0)probe=true; else if(wcscmp(args[i],L"--game-dir")==0 && i+1<argc)dir=args[++i]; else if(wcscmp(args[i],L"--report")==0 && i+1<argc)report=args[++i]; }
     LocalFree(args);
     if(check) {
         std::wstring error, automaticTarget;
@@ -244,6 +244,31 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR,int) {
             else result=Connect(discovery.games.front());
         }
         std::wstring text=result->error.empty()?L"OK: "+std::to_wstring(std::size(ds::Targets))+L" game hooks + "+std::to_wstring(std::size(ds::Helpers))+L" helpers + "+std::to_wstring(std::size(ds::FontCallSites)+std::size(ds::SingletonMetadataSites)+std::size(ds::ArtifactSaveSites)+std::size(ds::ArtifactInventoryCalls)+std::size(ds::SkillEquipmentCalls)+std::size(ds::GemSaveSites)+std::size(ds::SkillNormalCalls)+std::size(ds::SkillInventoryCalls))+L" call sites + "+std::to_wstring(std::size(ds::SkillCapacityPatches))+L" skill operands verified; available="+std::to_wstring(ds::Read(result->data->available))+L"; enabled="+std::to_wstring(ds::Read(result->data->enabled))+L"; overlay="+std::to_wstring(ds::Read(result->data->overlayState))+L"; PID="+std::to_wstring(result->pid)+L"; directory="+result->identity.executable.parent_path().wstring():result->error;
+        if(skins && result->error.empty()) {
+            auto* state=result->data;
+            if(result->handedOff || ds::Read(state->skinProbe)==2)result->error=L"请在全新游戏进程中单独运行皮肤验证。";
+            else {
+                for(auto& row:state->skinChecks)row={};
+                ds::Set(state->skinProbe,1);
+                for(int n=0;n<300;++n) {
+                    ds::Set(state->clientHeartbeat,LONG(GetTickCount()));
+                    LONG phase=ds::Read(state->skinProbe);
+                    if(phase==3 || phase==-1)break;
+                    Sleep(50);
+                }
+                LONG phase=InterlockedCompareExchange(&state->skinProbe,0,1);
+                if(phase==3 || phase==-1) {
+                    text+=L"\ncharacter,total,owned,temporary,excluded,failed";
+                    for(int c=0;c<=ds::SkinCharacters;++c) {
+                        auto row=state->skinChecks[c];
+                        text+=L"\n"+(c==ds::SkinCharacters?L"lobby":std::to_wstring(c));
+                        for(int v:{row.total,row.owned,row.granted,row.excluded,row.failed})text+=L","+std::to_wstring(v);
+                    }
+                }
+                if(phase!=3 || ds::Read(state->enabled))result->error=L"皮肤验证失败或超时。";
+            }
+            if(!result->error.empty())text=result->error+L"\n"+text;
+        }
         Output(text+L"\n"); if(!report.empty()) { std::ofstream file(report,std::ios::binary); int size=WideCharToMultiByte(CP_UTF8,0,text.c_str(),int(text.size()),nullptr,0,nullptr,nullptr); std::string utf8(size,'\0'); WideCharToMultiByte(CP_UTF8,0,text.c_str(),int(text.size()),utf8.data(),size,nullptr,nullptr); file<<utf8<<"\n"; }
         return result->error.empty()?0:3;
     }

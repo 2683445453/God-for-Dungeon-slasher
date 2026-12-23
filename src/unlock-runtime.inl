@@ -99,8 +99,57 @@ void ProcessUnlockAll(void* controller) {
     }
     ds::Set(shared->unlockStatus,complete?3:-1);
 }
+// Only requested by a diagnostic launcher before preferences are handed off.
+// Query the game's own loaders, including the installed hooks, on Unity's thread.
+bool CheckSkin(void* self,int character,int id,bool eligible,ds::SkinCheck& row) {
+    void* args[]={&character,&id};
+    auto query=[&](bool& value) {
+        void* box=nullptr;
+        bool ok=character<0 ? artifactApi.Call(self,"LoadLobbySkinUnlock",1,args+1,&box)
+                            : artifactApi.Call(self,"LoadPlayerSkinUnlock",2,args,&box);
+        return ok && Field(box,0x10,value);
+    };
+    bool before=false,active=false,after=false;
+    ++row.total;
+    if(!query(before))return false;
+    ds::SetFeature(shared,ds::Skins,true);
+    bool ok=query(active);
+    ds::SetFeature(shared,ds::Skins,false);
+    if(!ok || !query(after) || before!=after || active!=(before || eligible))return false;
+    if(!eligible)++row.excluded;
+    else if(before)++row.owned;
+    else ++row.granted;
+    return true;
+}
+bool CheckSkinCatalog(void* self) {
+    if(!getCharacter || ds::Read(shared->enabled) || ds::Read(shared->state)!=ds::Ready ||
+       !ds::Fresh(GetTickCount(),DWORD(ds::Read(shared->clientHeartbeat))))return false;
+    bool ok=true;
+    for(int c=0;c<ds::SkinCharacters;++c) {
+        auto& row=shared->skinChecks[c];
+        void* asset=getCharacter(c,nullptr);void* list=nullptr;void* array=nullptr;
+        int name=-1,count=0;bool disabled=true;
+        if(!Field(asset,0x18,name) || name!=c || !Field(asset,0x1c,disabled) ||
+           !Field(asset,0x48,list) || !UnlockListShape(list,array,count,sizeof(void*)) ||
+           count>4096 || (!disabled && !count)) {++row.failed;ok=false;continue;}
+        for(int i=0;i<count;++i) {
+            void* info=nullptr;bool blocked=true;
+            if(!Field(array,0x20+sizeof(void*)*i,info) || !Field(info,0x1c,blocked) ||
+               !CheckSkin(self,c,i,!disabled && !blocked,row)) {++row.failed;ok=false;}
+        }
+    }
+    auto& lobby=shared->skinChecks[ds::SkinCharacters];
+    for(int i=-1;i<ds::LobbyBackgrounds-1;++i)
+        if(!CheckSkin(self,-1,i,true,lobby)){++lobby.failed;ok=false;}
+    return ok;
+}
 void __fastcall OnDataUpdate(void* self,const void* method) {
     originalDataUpdate(self,method);
+    if(shared && ds::Read(shared->skinProbe)==1 && InterlockedCompareExchange(&shared->skinProbe,2,1)==1) {
+        bool ok=false;
+        try {ok=CheckSkinCatalog(self);}catch(...) {ds::SetFeature(shared,ds::Skins,false);}
+        ds::Set(shared->skinProbe,ok?3:-1);
+    }
     ProcessSyncRetries(GetTickCount());
     try {ProcessWallet(self);}catch(...) {ds::Set(shared->walletCommand,0);WalletFailure(8);}
     // Only Unity's main thread executes managed game APIs. Never propagate an

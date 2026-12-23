@@ -276,6 +276,39 @@ int main(int argc,char** argv) {
     assert(!OnCharacter(&dummy,22,&method) && !OnPet(&dummy,39,&method));
     characterAsset[0x1c]=petAsset[0x1d]=0;characterFixtureId=3;petFixtureId=7;Put(characterAsset,0x18,3);Put(petAsset,0x18,7);
     owned=true;assert(OnWeapon(&dummy,1,999,&method));owned=false;
+    {
+        const auto savedApi=artifactApi;
+        LONG flags=ds::Read(data.enabled);
+        data.enabled=0;
+        data.clientHeartbeat=LONG(GetTickCount());
+        artifactApi.objectClass=[](void* obj)->void*{return obj;};
+        artifactApi.findMethod=[](void*,const char* name,int count)->const void*{
+            assert((count==2 && !strcmp(name,"LoadPlayerSkinUnlock")) ||
+                   (count==1 && !strcmp(name,"LoadLobbySkinUnlock")));
+            return name;
+        };
+        artifactApi.invoke=[](const void* name,void* obj,void** args,void** exception)->void*{
+            static unsigned char box[32]{};
+            *exception=nullptr;
+            int id=*static_cast<int*>(args[0]);
+            box[0x10]=!strcmp(static_cast<const char*>(name),"LoadLobbySkinUnlock") ?
+                OnLobby(obj,id,name) : OnSkin(obj,id,*static_cast<int*>(args[1]),name);
+            return box;
+        };
+        ds::SkinCheck row{};
+        assert(CheckSkin(&dummy,3,0,true,row) && row.granted==1 && !data.enabled);
+        owned=true;
+        assert(CheckSkin(&dummy,3,0,true,row) && row.owned==1 && !data.enabled);
+        owned=false;skinAsset[0x1c]=1;
+        assert(CheckSkin(&dummy,3,0,false,row) && row.excluded==1 && !data.enabled);
+        assert(!CheckSkin(&dummy,3,0,true,row) && !data.enabled);
+        skinAsset[0x1c]=0;
+        for(int i=-1;i<ds::LobbyBackgrounds-1;++i)assert(CheckSkin(&dummy,-1,i,true,row));
+        assert(row.granted==1+ds::LobbyBackgrounds && !data.enabled);
+        artifactApi=savedApi;
+        data.enabled=flags;
+        puts("PASS: skin probe verifies owned, temporary, excluded, unexpected denial and all lobby backgrounds, restores switch");
+    }
     int invalid=0;assert(!Field(reinterpret_cast<void*>(1),0x18,invalid));
     data.clientHeartbeat=LONG(GetTickCount());ds::SetFeature(&data,ds::God,true);assert((data.enabled&ds::God)!=0);
     ds::SetFeature(&data,ds::God,false);assert((data.enabled&ds::God)==0 && (data.enabled&ds::Skins)!=0);

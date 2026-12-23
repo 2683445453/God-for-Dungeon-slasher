@@ -17,7 +17,7 @@
 
 namespace ds {
 constexpr DWORD Magic = 0x44535452;
-constexpr DWORD Version = 33;
+constexpr DWORD Version = 34;
 constexpr int MaxMultiplier = 1000000; // fixed point, 1000 = 1x; up to 1000x
 constexpr int MaxGoldGain = 1000000;
 constexpr int MaxSinPoints = 7 * 20;
@@ -48,7 +48,11 @@ inline const char* UnlockErrorLabel(LONG code) {
         "本地存档对象未就绪","本地存档写入失败","等待游戏初始化超时","解锁适配器异常","解锁对象保护失败"};
     return code>=0 && size_t(code)<std::size(labels)?labels[code]:"未知解锁错误";
 }
+constexpr int SkinCharacters=24, LobbyBackgrounds=6;
+struct SkinCheck { int total, owned, granted, excluded, failed; };
 struct alignas(8) Shared {
+    volatile LONG skinProbe;
+    SkinCheck skinChecks[SkinCharacters+1];
     DWORD magic, version, size, gamePid;
     volatile LONG ownerPid, clientHeartbeat, runtimeHeartbeat, preferencesError;
     volatile LONG state, available, enabled;
@@ -106,7 +110,7 @@ inline int ScaleReward(int value, int multiplier, int room = INT_MAX) {
     return ClampRewardGain(ScalePositive(value, multiplier), room);
 }
 inline void MappingName(wchar_t (&name)[96], DWORD pid) {
-    swprintf_s(name, L"Local\\DungeonSlasherTrainer.v33.%lu", pid);
+    swprintf_s(name, L"Local\\DungeonSlasherTrainer.v34.%lu", pid);
 }
 inline void Disable(Shared* state) { if (state) { Set(state->enabled, 0); Set(state->unlockCommand,0);InterlockedCompareExchange(&state->unlockStatus,0,1);Set(state->walletCommand,0);InterlockedCompareExchange(&state->walletStatus,0,1); } }
 inline bool RequestWallet(Shared* state) {

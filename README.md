@@ -1,6 +1,6 @@
 # God for DUNGEON SLASHER
 
-《DUNGEON SLASHER》Windows Steam 版中文修改器。当前版本 **r34**，适配 **Steam Build 27497995**。
+《DUNGEON SLASHER》Windows Steam 版中文修改器。当前版本 **r35**，适配 **Steam Build 27567957**。
 
 [下载已发布版本](https://github.com/2683445453/God-for-Dungeon-slasher/releases/latest)
 
@@ -23,6 +23,8 @@
 - 连接：连接失败时自动重试。
 - 设置：自动保存开关和参数。
 
+皮肤开关临时解锁可用的角色皮肤与大厅背景，关闭后恢复原有解锁状态。游戏标记为不可用的条目保持原状。
+
 ## 从源码构建
 
 需要 Windows x64、PowerShell 7.2+、Visual Studio C++ Build Tools、Windows SDK 和 Python。原生资源提取使用 `UnityPy==1.25.4`。
@@ -32,7 +34,7 @@ python -m pip install UnityPy==1.25.4
 ./build.ps1 -GameDirectory 'D:\SteamLibrary\steamapps\common\DUNGEON SLASHER'
 ```
 
-生成文件位于 `dist/dungeon-slasher-r34`，压缩包为 `dist/dungeon-slasher-r34.zip`。构建时从本机安装的游戏中提取原生界面资源到 `native-ui.bin`；资源不进入源码。源码构建可使用 `-SkipGameCheck`，没有本地资源缓存时使用备用样式。
+生成文件位于 `dist/dungeon-slasher-r35`，压缩包为 `dist/dungeon-slasher-r35.zip`。构建时从本机安装的游戏中提取原生界面资源到 `native-ui.bin`；资源不进入源码。源码构建可使用 `-SkipGameCheck`，没有本地资源缓存时使用备用样式。
 
 [更新日志](CHANGELOG.md) · [功能说明](docs/使用说明.txt) · [发布指南](docs/RELEASING.md)
 

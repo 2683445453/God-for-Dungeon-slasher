@@ -440,16 +440,16 @@ void UnlockPage(ds::Shared* state) {
     SwitchPair(state,"全部角色",Characters,"全部武器",Weapons);
     SwitchPair(state,"角色皮肤与大厅背景",Skins,"全部宠物",Pets);
     Section("永久解锁");
-    Note(MutedText,"%s","把全部可用技能和圣器写入本地存档，完成后重新进入图鉴或选择界面查看。此操作无法撤销。");
+    Note(MutedText,"%s","直接写入本地存档，无法通过开关撤销。完成后重新打开图鉴或选择界面查看。");
     Gap(2);
     const LONG status=Read(state->unlockStatus);
     ImGui::BeginDisabled(status==1||status==2);
-    if(nativeui::Button("解锁全部技能和圣器",nativeui::Size(400,54),true))RequestUnlockAll(state);
+    if(nativeui::Button("一键永久解锁技能和圣物",nativeui::Size(400,54),true))RequestUnlockAll(state);
     ImGui::EndDisabled();
     if(status==1)Note(AccentText,"%s","等待游戏就绪……");
-    else if(status==2)Note(AccentText,"%s","正在解锁……");
-    else if(status==3)Note(GoodText,"已完成：技能 %ld 个，圣器 %ld 个（含原已解锁）。",Read(state->unlockedSkills),Read(state->unlockedArtifacts));
-    else if(status<0)Note(BadText,"解锁失败：%s。已处理技能 %ld 个、圣器 %ld 个，可再次尝试。",
+    else if(status==2)Note(AccentText,"%s","正在写入并校验……");
+    else if(status==3)Note(GoodText,"永久解锁校验通过：技能 %ld 个，圣物 %ld 个（含已拥有）。",Read(state->unlockedSkills),Read(state->unlockedArtifacts));
+    else if(status<0)Note(BadText,"解锁失败：%s。已处理技能 %ld 个、圣物 %ld 个，可再次尝试。",
         UnlockErrorLabel(Read(state->unlockError)),Read(state->unlockedSkills),Read(state->unlockedArtifacts));
     Section("罪恶点数");
     const bool on=Toggle(state,"自定义罪恶总点数",Sin);

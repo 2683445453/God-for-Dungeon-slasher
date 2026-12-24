@@ -1,6 +1,6 @@
 # God for DUNGEON SLASHER
 
-《DUNGEON SLASHER》Windows Steam 版中文修改器。当前版本 **r35**，适配 **Steam Build 27567957**。
+《DUNGEON SLASHER》Windows Steam 版中文修改器。当前版本 **r36**，适配 **Steam Build 27620886**。
 
 [下载已发布版本](https://github.com/2683445453/God-for-Dungeon-slasher/releases/latest)
 
@@ -16,12 +16,14 @@
 - 移动：无限冲刺、无限跳跃。
 - 收益：金币、结算奖励、符文粉末、钻石独立倍率 0.1–1000。
 - 容量：圣器装备、普通技能装备、圣器背包、技能背包分别调整 6–50 格；增益技能扩展至 6 格。
-- 解锁：角色、角色皮肤与大厅背景、武器、宠物；一键解锁全部可用技能和圣器。
+- 解锁：角色、角色皮肤与大厅背景、武器、宠物；一键永久解锁全部可用技能和圣物（圣器）。
 - 罪恶：总点数 0–140，七项各最多 20 点。
 - 符文：重铸、精炼最高值；普通怪和首领掉落概率 0–100%；掉落数量 1–20 倍。
 - 货币：42 项货币目标余额编辑，支持负余额修复。
 - 连接：连接失败时自动重试。
 - 设置：自动保存开关和参数。
+
+在“角色与解锁”页点击“一键永久解锁技能和圣物”，会直接写入本地存档。提示校验通过后重新打开图鉴或选择界面。已解锁的项目会跳过，游戏禁止掉落的项目保持原状。此操作无法通过关闭开关撤销。
 
 皮肤开关临时解锁可用的角色皮肤与大厅背景，关闭后恢复原有解锁状态。游戏标记为不可用的条目保持原状。
 
@@ -34,7 +36,7 @@ python -m pip install UnityPy==1.25.4
 ./build.ps1 -GameDirectory 'D:\SteamLibrary\steamapps\common\DUNGEON SLASHER'
 ```
 
-生成文件位于 `dist/dungeon-slasher-r35`，压缩包为 `dist/dungeon-slasher-r35.zip`。构建时从本机安装的游戏中提取原生界面资源到 `native-ui.bin`；资源不进入源码。源码构建可使用 `-SkipGameCheck`，没有本地资源缓存时使用备用样式。
+生成文件位于 `dist/dungeon-slasher-r36`，压缩包为 `dist/dungeon-slasher-r36.zip`。构建时从本机安装的游戏中提取原生界面资源到 `native-ui.bin`；资源不进入源码。源码构建可使用 `-SkipGameCheck`，没有本地资源缓存时使用备用样式。
 
 [更新日志](CHANGELOG.md) · [功能说明](docs/使用说明.txt) · [发布指南](docs/RELEASING.md)
 

@@ -7,7 +7,9 @@ const void* assemblyList[]={&imageToken};
 std::array<int,10> skillStates{},artifactStates{};
 bool managerReady=true,failSave=false,failSync=false;
 int missingCatalog=0,missingLoader=0,missingField=0;
-bool tableLoadException=false;
+bool tableLoadException=false,skipAppend=false;
+int ignoreSave=0;
+std::array<int,10> savedSkills{},savedArtifacts{};
 int saves=0,syncs=0,updates=0,adds=0;DWORD expectedThread=0;
 void* __cdecl ObjectClass(void* object){return object;}
 const void* __cdecl Method(void* klass,const char* name,int count) {
@@ -23,9 +25,10 @@ void* __cdecl Invoke(const void* method,void* object,void** args,void** exceptio
     if(!strcmp(name,"get_Instance"))return managerReady?manager.data():nullptr;
     if(!strcmp(name,"Load")){assert(!*static_cast<bool*>(args[0]));if(tableLoadException)*exception=&skillClass;return nullptr;}
     if(!strcmp(name,"get_ES3File")){assert(object==controller.data());return file.data();}
-    if(!strcmp(name,"Sync")){assert(object==file.data());++syncs;if(failSync)*exception=&file;return nullptr;}
+    if(!strcmp(name,"Sync")){assert(object==file.data());++syncs;if(failSync)*exception=&file;else {savedSkills=skillStates;savedArtifacts=artifactStates;}return nullptr;}
     const int id=*static_cast<int*>(args[0]);assert(id>0 && id<10);
     if(!strcmp(name,"Add")) {
+        if(skipAppend)return nullptr;
         assert(object==skillList.data() || object==artifactList.data());void* array=nullptr;int count=0;
         assert(Field(object,0x10,array) && Field(object,0x18,count));Put(static_cast<unsigned char*>(array),0x20+count*4,id);
         WriteField(object,0x18,count+1);++adds;return nullptr;
@@ -36,6 +39,7 @@ void* __cdecl Invoke(const void* method,void* object,void** args,void** exceptio
     }
     if(failSave && id==3){*exception=&controller;return nullptr;}
     assert(!strcmp(name,"SaveSkillUnlockClear") || !strcmp(name,"SaveArtifactUnlockClear"));
+    if(ignoreSave==(!strcmp(name,"SaveSkillUnlockClear")?1:2))return nullptr;
     (!strcmp(name,"SaveSkillUnlockClear")?skillStates:artifactStates)[id]=2;++saves;return nullptr;
 }
 void* __cdecl Domain(){return &domainToken;}
@@ -112,6 +116,24 @@ void Tests(ds::Shared& state) {
     // are now clear; test this separately from idempotent, completed requests.
     failSync=false;
     const int beforeRetry=syncs;assert(ds::RequestUnlockAll(&state));RunUpdate();assert(state.unlockStatus==3 && syncs==beforeRetry+1 && !unlockSavePending);
+    // Recreate the live lists from an empty session with the last synced states.
+    skillStates=savedSkills;artifactStates=savedArtifacts;
+    IntList(skillList,skillIds);IntList(artifactList,artifactIds);
+    const int beforeReload=saves;
+    assert(ds::RequestUnlockAll(&state));RunUpdate();
+    assert(state.unlockStatus==3 && saves==beforeReload && adds==8);
+    for(int kind=1;kind<=2;++kind) {
+        (kind==1?skillStates:artifactStates)[2]=0;ignoreSave=kind;
+        assert(ds::RequestUnlockAll(&state));RunUpdate();
+        assert(state.unlockStatus==-1 && state.unlockError==(kind==1?ds::UnlockSkillVerify:ds::UnlockArtifactVerify));
+        ignoreSave=0;assert(ds::RequestUnlockAll(&state));RunUpdate();
+        assert(state.unlockStatus==3 && savedSkills[2]==2 && savedArtifacts[2]==2);
+    }
+    IntList(artifactList,artifactIds);skipAppend=true;
+    assert(ds::RequestUnlockAll(&state));RunUpdate();
+    assert(state.unlockStatus==-1 && state.unlockError==ds::UnlockArtifactAppend);
+    skipAppend=false;assert(ds::RequestUnlockAll(&state));RunUpdate();assert(state.unlockStatus==3);
+    std::cout<<"PASS: permanent unlock readback, simulated reload, silent skill/artifact save and list failures, retry\n";
     assert(ds::RequestUnlockAll(&state));ds::Disable(&state);RunUpdate();assert(state.unlockCommand==0 && state.unlockStatus==0);
     assert(ds::RequestUnlockAll(&state));state.clientHeartbeat=LONG(GetTickCount()-4000);RunUpdate();assert(state.unlockStatus==0);
     state.clientHeartbeat=LONG(GetTickCount());assert(ds::RequestUnlockAll(&state));state.unlockRequestedAt=LONG(GetTickCount()-16000);RunUpdate();assert(state.unlockStatus==-1);

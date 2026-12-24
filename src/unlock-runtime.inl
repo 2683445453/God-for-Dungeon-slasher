@@ -58,6 +58,20 @@ bool CompleteUnlockIds(void* controller,void* list,const std::vector<int>& ids,b
     }
     return true;
 }
+// Verify through the game's loaders after Sync. This checks the live save
+// state and drop pools without reopening or replacing the active save file.
+bool VerifyUnlockIds(void* controller,void* list,const std::vector<int>& ids,bool skills) {
+    const char* load=skills?"LoadSkillUnlock":"LoadArtifactUnlock";
+    for(int id:ids) {
+        void* args[]={&id};void* result=nullptr;int status=-1;bool found=false;
+        if(!artifactApi.Call(controller,load,1,args,&result) || !Field(result,0x10,status))
+            return UnlockFailed(skills?ds::UnlockSkillQuery:ds::UnlockArtifactQuery);
+        if(status!=2)return UnlockFailed(skills?ds::UnlockSkillVerify:ds::UnlockArtifactVerify);
+        if(!HasUnlockId(list,id,found) || !found)
+            return UnlockFailed(skills?ds::UnlockSkillAppend:ds::UnlockArtifactAppend);
+    }
+    return true;
+}
 void ProcessUnlockAll(void* controller) {
     if(!shared || !ds::Read(shared->unlockCommand))return;
     if(ds::Read(shared->state)!=ds::Ready || !ds::Fresh(GetTickCount(),DWORD(ds::Read(shared->clientHeartbeat)))) {
@@ -97,6 +111,8 @@ void ProcessUnlockAll(void* controller) {
         else if(!artifactApi.Call(file,"Sync",0))complete=UnlockFailed(ds::UnlockFileSync);
         else unlockSavePending=false;
     }
+    if(complete)complete=VerifyUnlockIds(controller,skillList,skills,true) &&
+        VerifyUnlockIds(controller,artifactList,artifacts,false);
     ds::Set(shared->unlockStatus,complete?3:-1);
 }
 // Only requested by a diagnostic launcher before preferences are handed off.

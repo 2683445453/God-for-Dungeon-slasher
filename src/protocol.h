@@ -17,7 +17,7 @@
 
 namespace ds {
 constexpr DWORD Magic = 0x44535452;
-constexpr DWORD Version = 34;
+constexpr DWORD Version = 35;
 constexpr int MaxMultiplier = 1000000; // fixed point, 1000 = 1x; up to 1000x
 constexpr int MaxGoldGain = 1000000;
 constexpr int MaxSinPoints = 7 * 20;
@@ -38,14 +38,15 @@ enum UnlockFailure : LONG { UnlockNone=0, UnlockManagerType, UnlockManagerInstan
     UnlockArtifactType, UnlockArtifactLoader, UnlockArtifactLoad, UnlockArtifactField, UnlockArtifactCatalog,
     UnlockSkillList, UnlockSkillQuery, UnlockSkillSave, UnlockSkillAppend,
     UnlockArtifactList, UnlockArtifactQuery, UnlockArtifactSave, UnlockArtifactAppend,
-    UnlockSaveFile, UnlockFileSync, UnlockTimeout, UnlockAdapterException, UnlockRoot };
+    UnlockSaveFile, UnlockFileSync, UnlockTimeout, UnlockAdapterException, UnlockRoot, UnlockSkillVerify, UnlockArtifactVerify };
 inline const char* UnlockErrorLabel(LONG code) {
     static constexpr const char* labels[]={"无错误","解锁管理器类型未找到","解锁管理器尚未就绪","技能解锁列表尚未就绪","圣器解锁列表尚未就绪",
         "技能表类型未找到：SkillTable.SkillData","技能表 Load 方法未找到","技能表加载异常","技能表 SkillDataList 未就绪","技能表为空或条目无效",
         "圣器表类型未找到：ArtifactTable.ArtifactData","圣器表 Load 方法未找到","圣器表加载异常","圣器表 ArtifactDataList 未就绪","圣器表为空或条目无效",
         "技能解锁列表无效","技能解锁状态读取失败","技能解锁状态保存失败","技能掉落列表更新失败",
         "圣器解锁列表无效","圣器解锁状态读取失败","圣器解锁状态保存失败","圣器掉落列表更新失败",
-        "本地存档对象未就绪","本地存档写入失败","等待游戏初始化超时","解锁适配器异常","解锁对象保护失败"};
+        "本地存档对象未就绪","本地存档写入失败","等待游戏初始化超时","解锁适配器异常","解锁对象保护失败",
+        "技能解锁状态校验失败","圣物解锁状态校验失败"};
     return code>=0 && size_t(code)<std::size(labels)?labels[code]:"未知解锁错误";
 }
 constexpr int SkinCharacters=24, LobbyBackgrounds=6;
@@ -110,7 +111,7 @@ inline int ScaleReward(int value, int multiplier, int room = INT_MAX) {
     return ClampRewardGain(ScalePositive(value, multiplier), room);
 }
 inline void MappingName(wchar_t (&name)[96], DWORD pid) {
-    swprintf_s(name, L"Local\\DungeonSlasherTrainer.v34.%lu", pid);
+    swprintf_s(name, L"Local\\DungeonSlasherTrainer.v35.%lu", pid);
 }
 inline void Disable(Shared* state) { if (state) { Set(state->enabled, 0); Set(state->unlockCommand,0);InterlockedCompareExchange(&state->unlockStatus,0,1);Set(state->walletCommand,0);InterlockedCompareExchange(&state->walletStatus,0,1); } }
 inline bool RequestWallet(Shared* state) {

@@ -55,7 +55,7 @@ def main():
             records.append((row["name"], rva))
             if name == "wallet-profile.inl" and row["name"] and "/" in row["name"]:
                 wallet_records.append((row["name"], rva))
-    assert len(records) == 297, f"Expected full r35 profile, got {len(records)} records"
+    assert len(records) == 297, f"Expected full r36 profile, got {len(records)} records"
     assert len(wallet_records) == 55
     capacity_profile = (ROOT / "src/capacity-profile.inl").read_text(encoding="utf-8")
     operands = list(re.finditer(r'\{0x([0-9a-f]+),(\d+),(\d+),(-?\d+),-?\d+,\{', capacity_profile))
@@ -133,6 +133,10 @@ def main():
             count = int(re.search(r'\b'+constant+r'\s*=\s*(\d+)',protocol)[1])
             values = re.findall(r'public const '+enum+r' \w+ = (-?\d+);',dump)
             assert sorted(map(int,values)) == list(range(start,start+count)), (enum,values)
+        field("SkillData","CantDrop",0x14)
+        field("UnlockManager","listUnlockSkills",0x28)
+        field("UnlockManager","listUnlockArtifacts",0x30)
+        assert "public const UNLOCKINFOS CLEAR = 2;" in dump
         field("ArtifactData","CantDrop",0xcc)
         field("AutoSaveDataController","asdc",0x28)
         field("Skills","SkillCooldown",0x70)

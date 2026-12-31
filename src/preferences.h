@@ -7,6 +7,8 @@
 namespace ds {
 struct Preferences {
     LONG enabled=AutoRetry;
+    bool motion=true, sound=true;
+    LONG volume=35;
     std::array<LONG,5> factors{2000,2000,2000,2000,2000};
     LONG sin=140;
     std::array<LONG,4> slots{12,12,12,12}; // artifact equip/backpack, skill equip/backpack
@@ -14,7 +16,8 @@ struct Preferences {
     LONG walletSelection=0;
     std::array<LONG,WalletCount> walletTargets=[] {std::array<LONG,WalletCount> value{};value.fill(1000);return value;}();
     bool operator==(const Preferences& other)const {
-        return enabled==other.enabled && factors==other.factors && sin==other.sin && slots==other.slots && challenge==other.challenge && walletSelection==other.walletSelection && walletTargets==other.walletTargets;
+        return motion==other.motion && sound==other.sound && volume==other.volume &&
+            enabled==other.enabled && factors==other.factors && sin==other.sin && slots==other.slots && challenge==other.challenge && walletSelection==other.walletSelection && walletTargets==other.walletTargets;
     }
 };
 inline constexpr const wchar_t* FactorKeys[]={L"Damage",L"Gold",L"Reward",L"RunePowder",L"Diamond"};
@@ -33,6 +36,9 @@ inline Preferences ReadPreferences(const wchar_t* path) {
     // an explicit F8 / unchecked switch is saved separately and stays off.
     if(integer(L"Sync",L"AutoRetry",1,0,1))result.enabled|=AutoRetry;
     else result.enabled&=~AutoRetry;
+    result.motion=integer(L"Panel",L"Motion",1,0,1)!=0;
+    result.sound=integer(L"Panel",L"Sound",1,0,1)!=0;
+    result.volume=integer(L"Panel",L"Volume",35,1,100);
     result.sin=integer(L"Sin",L"Total",140,0,MaxSinPoints);
     result.challenge={integer(L"Challenge",L"NormalChance",1000,0,10000),integer(L"Challenge",L"BossChance",5000,0,10000),integer(L"Challenge",L"Quantity",3,1,MaxChallengeQuantity)};
     result.walletSelection=integer(L"Wallet",L"Selection",0,0,WalletCount-1);
@@ -49,6 +55,9 @@ inline Preferences ReadPreferences(const wchar_t* path) {
 inline Preferences SnapshotPreferences(Shared* state) {
     Preferences result;
     result.enabled=Read(state->enabled)&All;
+    result.motion=Read(state->panelMotion)!=0;
+    result.sound=Read(state->panelSound)!=0;
+    result.volume=Read(state->panelVolume);
     result.factors={Read(state->damageMultiplier),Read(state->goldMultiplier),Read(state->rewardMultiplier),
         Read(state->runePowderMultiplier),Read(state->diamondMultiplier)};
     result.sin=Read(state->sinPoints);
@@ -75,12 +84,18 @@ inline bool WritePreferences(const wchar_t* path,const Preferences& value) {
     write(L"Wallet",L"Selection",std::to_wstring(std::clamp(value.walletSelection,0L,LONG(WalletCount-1))));
     for(int i=0;i<WalletCount;++i)write(L"WalletTargets",Wallets[i].key,std::to_wstring(std::max(0L,value.walletTargets[i])));
     for(size_t i=0;i<value.slots.size();++i)write(SlotSections[i],L"Slots",std::to_wstring(std::clamp(value.slots[i],6L,SlotMaximums[i])));
+    write(L"Panel",L"Motion",value.motion?L"1":L"0");
+    write(L"Panel",L"Sound",value.sound?L"1":L"0");
+    write(L"Panel",L"Volume",std::to_wstring(std::clamp(value.volume,1L,100L)));
     write(L"Features",L"Enabled",std::to_wstring(value.enabled&All));
     write(L"Sync",L"AutoRetry",(value.enabled&AutoRetry)?L"1":L"0");
     return ok;
 }
 inline void RestorePreferences(Shared* state,const Preferences& value) {
     Disable(state);
+    Set(state->panelMotion,value.motion);
+    Set(state->panelVolume,std::clamp(value.volume,1L,100L));
+    Set(state->panelSound,value.sound);
     volatile LONG* factors[]={&state->damageMultiplier,&state->goldMultiplier,&state->rewardMultiplier,&state->runePowderMultiplier,&state->diamondMultiplier};
     volatile LONG* slots[]={&state->artifactSlots,&state->inventorySlots,&state->skillSlots,&state->skillInventorySlots};
     for(size_t i=0;i<value.factors.size();++i)Set(*factors[i],NormalizeMultiplier(value.factors[i]));

@@ -7,6 +7,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="$(MSBuildThisFileDirectory)overlay.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)panel-audio.cpp" />
+    <ResourceCompile Include="$(MSBuildThisFileDirectory)panel-sounds.rc" />
     <ClCompile Include="$(MSBuildThisFileDirectory)vendor\imgui_impl_dx11.cpp" />
     <ClCompile Include="$(ImGuiRoot)imgui.cpp" /><ClCompile Include="$(ImGuiRoot)imgui_draw.cpp" />
     <ClCompile Include="$(ImGuiRoot)imgui_tables.cpp" /><ClCompile Include="$(ImGuiRoot)imgui_widgets.cpp" />

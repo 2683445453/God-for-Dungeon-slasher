@@ -45,6 +45,36 @@ std::unordered_map<HWND,WNDPROC> previousProcs;
 struct Message { HWND window; UINT message; WPARAM w; LPARAM l; };
 std::deque<Message> input;
 bool f2Down = false;
+using ds::panel::Cue;
+ds::panel::SoundSink soundSink=nullptr;
+double lastTick=-1;
+bool unlockPending=false,walletPending=false;
+void Sound(ds::Shared* state,Cue cue) {
+    if(!soundSink || !state)return;
+    if(cue==Cue::Silence){soundSink(cue,0);return;}
+    if(!ds::Read(state->panelSound))return;
+    // Key repeat and repeated +/- presses should never turn into a buzz.
+    if(cue==Cue::Tick) {
+        const double now=ImGui::GetTime();
+        if(now-lastTick<.075)return;
+        lastTick=now;
+    }
+    nativeui::motion.cueAge=0;
+    soundSink(cue,std::clamp(int(ds::Read(state->panelVolume)),1,100));
+}
+// A new session must not replay earlier results. Requests from different
+// pages can be outstanding at the same time.
+void ResultSound(ds::Shared* state,bool& pending,volatile LONG& field) {
+    if(!pending)return;
+    const LONG status=ds::Read(field);
+    if(status==1 || status==2)return;
+    pending=false;
+    if(status!=0)Sound(state,status==3?Cue::Apply:Cue::Alert);
+}
+void ResetPanel() {
+    nativeui::motion={};unlockPending=walletPending=false;
+    lastTick=-1;
+}
 bool wasVisible = false, releasedClip = false;
 RECT oldClip{};
 void RestoreClip() {
@@ -87,7 +117,8 @@ bool MakeTarget(IDXGISwapChain* chain) {
         SUCCEEDED(device->CreateRenderTargetView(buffer.Get(), nullptr, &target));
 }
 void Cleanup() {
-    RestoreClip(); wasVisible=false;
+    if(wasVisible)Sound(control,Cue::Silence);
+    RestoreClip(); wasVisible=false;ResetPanel();
     auto previous=previousProcs.find(gameWindow);
     if (gameWindow && previous!=previousProcs.end() && IsWindow(gameWindow) &&
         reinterpret_cast<WNDPROC>(GetWindowLongPtrW(gameWindow, GWLP_WNDPROC)) == GameProc) {
@@ -137,14 +168,20 @@ bool Initialize(IDXGISwapChain* chain) {
     style.Colors[ImGuiCol_WindowBg] = ImVec4(.025f,.022f,.035f,.96f);
     style.Colors[ImGuiCol_Text] = ImVec4(.96f,.95f,.91f,1);
     style.Colors[ImGuiCol_TextDisabled] = ImVec4(.62f,.60f,.58f,1);
-    style.Colors[ImGuiCol_Border] = ImVec4(.72f,.70f,.65f,1);
+    style.Colors[ImGuiCol_Border] = ImVec4(.41f,.43f,.51f,1);
     style.Colors[ImGuiCol_CheckMark] = ImVec4(.95f,.80f,.40f,1);
-    style.Colors[ImGuiCol_FrameBg] = ImVec4(.08f,.07f,.10f,1);
+    style.Colors[ImGuiCol_Button]=ImVec4(.20f,.21f,.28f,1);
+    style.Colors[ImGuiCol_ButtonHovered]=ImVec4(.36f,.31f,.23f,1);
+    style.Colors[ImGuiCol_ButtonActive]=ImVec4(.52f,.38f,.15f,1);
+    style.Colors[ImGuiCol_FrameBg] = ImVec4(.064f,.065f,.097f,1);
     style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(.24f,.20f,.12f,1);
     style.Colors[ImGuiCol_FrameBgActive] = ImVec4(.34f,.27f,.12f,1);
-    style.Colors[ImGuiCol_Button] = ImVec4(.09f,.08f,.10f,1);
-    style.Colors[ImGuiCol_ButtonHovered] = ImVec4(.32f,.26f,.13f,1);
-    style.Colors[ImGuiCol_ButtonActive] = ImVec4(.44f,.34f,.14f,1);
+    style.Colors[ImGuiCol_SliderGrab]=ImVec4(.90f,.70f,.31f,1);
+    style.Colors[ImGuiCol_SliderGrabActive]=ImVec4(1,.87f,.46f,1);
+    style.Colors[ImGuiCol_Header]=ImVec4(.36f,.30f,.20f,1);
+    style.Colors[ImGuiCol_HeaderHovered]=ImVec4(.44f,.34f,.18f,1);
+    style.Colors[ImGuiCol_HeaderActive]=ImVec4(.55f,.41f,.19f,1);
+    style.Colors[ImGuiCol_NavCursor]=ImVec4(.97f,.79f,.34f,1);
     style.Colors[ImGuiCol_Tab] = ImVec4(.08f,.07f,.10f,1);
     style.Colors[ImGuiCol_TabHovered] = ImVec4(.32f,.26f,.13f,1);
     style.Colors[ImGuiCol_TabSelected] = ImVec4(.38f,.29f,.12f,1);
@@ -169,7 +206,11 @@ bool Initialize(IDXGISwapChain* chain) {
 }
 void Frame(IDXGISwapChain* chain) {
     std::lock_guard lock(mutex);
-    if (!Connected()) { if (control) ds::Set(control->panelVisible, 0); input.clear(); RestoreClip(); wasVisible=false; return; }
+    if (!Connected()) {
+        if(control)ds::Set(control->panelVisible,0);
+        if(wasVisible)Sound(control,Cue::Silence);
+        input.clear(); RestoreClip(); wasVisible=false; return;
+    }
     if (activeChain && activeChain.Get() != chain) {
         DXGI_SWAP_CHAIN_DESC incoming{};
         // Accept a replacement for the same game window; ignore other windows.
@@ -185,13 +226,21 @@ void Frame(IDXGISwapChain* chain) {
     else if (command == 3) ds::Set(control->panelVisible, 0);
     bool down = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
     ds::PanelKey(control,down,GetForegroundWindow() == gameWindow,f2Down);
-    if ((GetAsyncKeyState(VK_F8)&0x8000) && GetForegroundWindow() == gameWindow) ds::Disable(control);
-    if (!Visible()) { input.clear(); RestoreClip(); wasVisible=false; return; }
+    if ((GetAsyncKeyState(VK_F8)&0x8000) && GetForegroundWindow() == gameWindow) {
+        if(Visible() && ds::Read(control->enabled))Sound(control,Cue::Disable);
+        ds::Disable(control);
+    }
+    if (!Visible()) {
+        if(wasVisible)Sound(control,Cue::Close);
+        input.clear(); RestoreClip(); wasVisible=false; return;
+    }
     if (!target && !MakeTarget(chain)) return;
     if (!wasVisible) {
         // Key-up messages while hidden do not enter the backend. Discard old
         // mouse/key state when reopening, so no button remains stuck down.
         auto& io=ImGui::GetIO();io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();
+        ResetPanel();
+        Sound(control,Cue::Open);
         wasVisible=true;
     }
     while (!input.empty()) {
@@ -249,9 +298,9 @@ HRESULT STDMETHODCALLTYPE OnResize(IDXGISwapChain* chain, UINT count, UINT width
 }
 // Panel text colors. Warning and error colors are reserved for states that
 // need the player's action.
-const ImVec4 MutedText(.72f,.70f,.65f,1);
+const ImVec4 MutedText(.74f,.76f,.81f,1);
 const ImVec4 AccentText(.98f,.82f,.42f,1);
-const ImVec4 GoodText(.60f,.88f,.52f,1);
+const ImVec4 GoodText(.48f,.90f,.75f,1);
 const ImVec4 WarnText(1,.71f,.33f,1);
 const ImVec4 BadText(1,.47f,.40f,1);
 constexpr ImGuiInputTextFlags ApplyOnEnter=ImGuiInputTextFlags_EnterReturnsTrue;
@@ -260,11 +309,18 @@ constexpr ImGuiInputTextFlags ApplyOnEnter=ImGuiInputTextFlags_EnterReturnsTrue;
 // so the layout does not shift or overflow when the scrollbar appears.
 float wrapRight=0,valueColumn=0;
 
-float DetailSize() {return nativeui::S(21);}
+float DetailSize() {return nativeui::S(23);}
 float LabelIndent() {return ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x;}
 float ValueWidth() {return nativeui::S(200);}
 float UnitWidth() {return nativeui::S(34);}
-void Gap(float height) {ImGui::Dummy(ImVec2(0,nativeui::S(height)));}
+bool Compact() {return ImGui::GetIO().DisplaySize.y<nativeui::S(850);}
+void Gap(float height) {
+    if(Compact()) {
+        if(height<=4)return;
+        height=2;
+    }
+    ImGui::Dummy(ImVec2(0,nativeui::S(height)));
+}
 void RowEnd() {Gap(8);}
 void Explain(float indent,const ImVec4& color,const char* format,va_list args) {
     if(indent>0)ImGui::Indent(indent);
@@ -282,14 +338,23 @@ void Note(const ImVec4& color,const char* format,...) {
     va_list args;va_start(args,format);Explain(0,color,format,args);va_end(args);
 }
 void Section(const char* title,bool first=false) {
-    if(!first)Gap(10);
+    using namespace nativeui;
+    if(!first)Gap(8);
     const ImVec2 at=ImGui::GetCursorScreenPos();
     const float right=at.x+ImGui::GetContentRegionAvail().x;
-    ImGui::PushFont(nullptr,nativeui::S(24));
+    ImGui::PushFont(nullptr,S(24));
+    const float mid=at.y+ImGui::GetTextLineHeight()*.5f;
+    Diamond({at.x+S(6),mid},S(6),IM_COL32(225,173,74,255));
+    Diamond({at.x+S(6),mid},S(2),IM_COL32(255,238,170,255));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX()+S(20));
     ImGui::TextColored(AccentText,"%s",title);
-    const float end=at.x+ImGui::CalcTextSize(title).x+nativeui::S(12),middle=at.y+ImGui::GetTextLineHeight()*.5f;
+    const float start=ImGui::GetItemRectMax().x+S(12);
     ImGui::PopFont();
-    if(right>end)ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(end,middle-nativeui::S(1)),ImVec2(right,middle+nativeui::S(1)),IM_COL32(176,150,96,110));
+    if(right>start) {
+        const ImU32 gold=ImGui::GetColorU32(IM_COL32(201,164,94,105));
+        const ImU32 edge=ImGui::GetColorU32(IM_COL32(201,164,94,18));
+        ImGui::GetWindowDrawList()->AddRectFilledMultiColor({start,mid},{right,mid+S(2)},gold,edge,edge,gold);
+    }
     Gap(2);
 }
 int EnabledCount(ds::Shared* state,LONG mask) {
@@ -307,31 +372,62 @@ const char* Grouped(LONG value,char (&text)[32]) {
     }
     text[at]=0;return text;
 }
-bool Toggle(ds::Shared* state,const char* label,ds::Feature feature) {
-    bool on=(ds::Read(state->enabled)&feature)!=0;
-    bool available=(ds::Read(state->available)&feature)!=0;
+bool CheckBox(const char* label,bool& on,bool available=true) {
+    using namespace nativeui;
     ImGui::BeginDisabled(!available);
     const ImVec2 at=ImGui::GetCursorScreenPos();
     const float side=ImGui::GetFrameHeight();
     const ImVec2 end(at.x+side,at.y+side);
     const ImVec4 transparent(0,0,0,0);
-    ImGui::PushStyleColor(ImGuiCol_FrameBg,transparent);
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,transparent);
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive,transparent);
-    ImGui::PushStyleColor(ImGuiCol_CheckMark,transparent);
-    ImGui::PushStyleColor(ImGuiCol_CheckboxSelectedBg,transparent);
+    for(auto color:{ImGuiCol_FrameBg,ImGuiCol_FrameBgHovered,ImGuiCol_FrameBgActive,ImGuiCol_CheckMark,ImGuiCol_CheckboxSelectedBg})
+        ImGui::PushStyleColor(color,transparent);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0);
-    if(ImGui::Checkbox(label,&on))ds::SetFeature(state,feature,on);
+    const bool changed=ImGui::Checkbox(label,&on);
     ImGui::PopStyleVar();ImGui::PopStyleColor(5);
     if(ImGui::IsItemVisible()) {
-        nativeui::Image(nativeui::Slot,at,end);
-        if(ImGui::IsItemHovered())
-            ImGui::GetWindowDrawList()->AddRect(at,end,ImGui::GetColorU32(ImGuiCol_CheckMark),0,nativeui::S(2));
-        const float padding=nativeui::S(6);
-        if(on)nativeui::Image(nativeui::Check,ImVec2(at.x+padding,at.y+padding),ImVec2(end.x-padding,end.y-padding));
+        const float hot=motion.Hover(),held=motion.Press(),flash=motion.Flash(changed);
+        const float pad=S(5);
+        auto* draw=ImGui::GetWindowDrawList();
+        Image(Slot,at,end);
+        const ImU32 border=on?IM_COL32(247,193,82,255):IM_COL32(109,113,130,255);
+        draw->AddRectFilled({at.x+pad,at.y+pad},{end.x-pad,end.y-pad},
+            ImGui::GetColorU32(on?IM_COL32(85,61,29,255):IM_COL32(19,20,29,255)));
+        draw->AddRect({at.x+S(2),at.y+S(2)},{end.x-S(2),end.y-S(2)},ImGui::GetColorU32(border),0,S(2));
+        // Keep feedback outside the mark even on the exact click frame.
+        if(hot>0 || held>0 || flash>0) {
+            const float inset=S(1+held*3);
+            draw->AddRect({at.x+inset,at.y+inset},{end.x-inset,end.y-inset},
+                ImGui::GetColorU32(IM_COL32(255,228,145,int(245*std::max({hot,held,flash})))),0,S(2));
+            const float y=end.y-S(2);
+            const float x=end.x+ImGui::GetStyle().ItemInnerSpacing.x;
+            draw->AddRectFilled({x,y},{x+(ImGui::GetItemRectMax().x-x)*hot,y+S(2)},
+                ImGui::GetColorU32(IM_COL32(235,187,95,170)));
+        }
+        if(on) {
+            const float inset=S(7);
+            Image(Check,{at.x+inset,at.y+inset},{end.x-inset,end.y-inset},IM_COL32(255,222,132,255));
+        }
+        if(flash>0) {
+            const float r=S(5*flash);
+            Diamond({end.x-S(4),at.y+S(5)},r,IM_COL32(255,244,186,255));
+            Diamond({at.x+S(4),end.y-S(5)},r,IM_COL32(255,244,186,255));
+        }
     }
     ImGui::EndDisabled();
+    return changed;
+}
+bool Toggle(ds::Shared* state,const char* label,ds::Feature feature) {
+    bool on=(ds::Read(state->enabled)&feature)!=0;
+    if(CheckBox(label,on,(ds::Read(state->available)&feature)!=0)) {
+        ds::SetFeature(state,feature,on);
+        Sound(state,on?Cue::Enable:Cue::Disable);
+    }
     return on;
+}
+void Adjust(ds::Shared* state,volatile LONG& value,LONG next) {
+    if(ds::Read(value)==next)return;
+    ds::Set(value,next);
+    Sound(state,Cue::Tick);
 }
 // A value stays editable while its switch is off, so it can be prepared
 // before enabling. The dimmed style shows that it is not in effect yet.
@@ -356,7 +452,7 @@ void Multiplier(ds::Shared* state,const char* label,ds::Feature feature,volatile
     ImGui::PushID(label);BeginValue(on);
     float value=ds::Read(field)/1000.0f;
     if(ImGui::InputFloat("##factor",&value,.5f,10,"%.2f",ApplyOnEnter)&&std::isfinite(value))
-        ds::Set(field,ds::NormalizeMultiplier(int(std::lround(std::clamp(value,.1f,1000.0f)*1000))));
+        Adjust(state,field,ds::NormalizeMultiplier(int(std::lround(std::clamp(value,.1f,1000.0f)*1000))));
     EndValue(on,"倍");ImGui::PopID();
     Detail(MutedText,"%s",detail);RowEnd();
 }
@@ -376,20 +472,20 @@ void Capacity(ds::Shared* state,const char* label,ds::Feature feature,volatile L
     const bool on=Toggle(state,label,feature);
     ImGui::PushID(label);BeginValue(on);
     int count=ds::Read(value);
-    if(ImGui::InputInt("##slots",&count,1,5,ApplyOnEnter))ds::Set(value,std::clamp(count,6,50));
+    if(ImGui::InputInt("##slots",&count,1,5,ApplyOnEnter))Adjust(state,value,std::clamp(count,6,50));
     EndValue(on,"格");ImGui::PopID();
     Usage(verb,ds::Read(occupied),ds::Read(allowed));
     CapacityStatus(ds::Read(status));RowEnd();
 }
 // A labelled value below a switch, e.g. one of the two drop chances.
-void SubValue(const char* label,volatile LONG& field,bool active) {
+void SubValue(ds::Shared* state,const char* label,volatile LONG& field,bool active) {
     ImGui::Indent(LabelIndent());ImGui::AlignTextToFramePadding();
     ImGui::TextColored(active?ImGui::GetStyleColorVec4(ImGuiCol_Text):MutedText,"%s",label);
     ImGui::Unindent(LabelIndent());
     ImGui::PushID(label);BeginValue(active);
     float value=ds::Read(field)/100.0f;
     if(ImGui::InputFloat("##chance",&value,1,10,"%.2f",ApplyOnEnter)&&std::isfinite(value))
-        ds::Set(field,LONG(std::lround(std::clamp(value,0.0f,100.0f)*100)));
+        Adjust(state,field,LONG(std::lround(std::clamp(value,0.0f,100.0f)*100)));
     EndValue(active,"%");ImGui::PopID();
 }
 void KeyLine(const char* key,const char* text) {
@@ -444,7 +540,10 @@ void UnlockPage(ds::Shared* state) {
     Gap(2);
     const LONG status=Read(state->unlockStatus);
     ImGui::BeginDisabled(status==1||status==2);
-    if(nativeui::Button("一键永久解锁技能和圣物",nativeui::Size(400,54),true))RequestUnlockAll(state);
+    if(nativeui::Button("一键永久解锁技能和圣物",nativeui::Size(400,54),true)){
+        if(RequestUnlockAll(state)) {unlockPending=true;Sound(state,Cue::Tick);}
+        else Sound(state,Cue::Alert);
+    }
     ImGui::EndDisabled();
     if(status==1)Note(AccentText,"%s","等待游戏就绪……");
     else if(status==2)Note(AccentText,"%s","正在写入并校验……");
@@ -455,7 +554,7 @@ void UnlockPage(ds::Shared* state) {
     const bool on=Toggle(state,"自定义罪恶总点数",Sin);
     ImGui::PushID("sin");BeginValue(on);
     int points=Read(state->sinPoints);
-    if(ImGui::InputInt("##points",&points,1,10,ApplyOnEnter))Set(state->sinPoints,std::clamp(points,0,MaxSinPoints));
+    if(ImGui::InputInt("##points",&points,1,10,ApplyOnEnter))Adjust(state,state->sinPoints,std::clamp(points,0,MaxSinPoints));
     EndValue(on,"点");ImGui::PopID();
     Detail(MutedText,"%s","可分配的罪恶总点数 0–140，七项各最多 20 点；修改后重新打开罪恶分配页。");
 }
@@ -466,13 +565,13 @@ void RunePage(ds::Shared* state) {
     Section("挑战模式掉落");
     const bool rate=Toggle(state,"自定义挑战符文掉落率",ChallengeRate);
     Detail(MutedText,"%s","原生约为普通怪 0.02%、首领 1%，掉落品质权重不变。");
-    SubValue("普通怪掉落率",state->challengeNormalChance,rate);
-    SubValue("首领掉落率",state->challengeBossChance,rate);
+    SubValue(state,"普通怪掉落率",state->challengeNormalChance,rate);
+    SubValue(state,"首领掉落率",state->challengeBossChance,rate);
     RowEnd();
     const bool quantity=Toggle(state,"增加符文掉落数量",ChallengeQuantity);
     ImGui::PushID("quantity");BeginValue(quantity);
     int count=Read(state->challengeQuantity);
-    if(ImGui::InputInt("##count",&count,1,5,ApplyOnEnter))Set(state->challengeQuantity,std::clamp(count,1,MaxChallengeQuantity));
+    if(ImGui::InputInt("##count",&count,1,5,ApplyOnEnter))Adjust(state,state->challengeQuantity,std::clamp(count,1,MaxChallengeQuantity));
     EndValue(quantity,"倍");ImGui::PopID();
     Detail(MutedText,"%s","每次掉落的符文数量变为设定倍数，1–20 倍；待领取满 2000 个后不再追加，背包溢出照常分解。");
 }
@@ -485,7 +584,7 @@ void WalletPage(ds::Shared* state) {
     ImGui::SetNextItemWidth(wrapRight-field);
     if(ImGui::BeginCombo("##wallet",Wallets[selected].label)) {
         for(int i=0;i<WalletCount;++i) {
-            if(ImGui::Selectable(Wallets[i].label,i==selected)){Set(state->walletSelection,i);selected=i;}
+            if(ImGui::Selectable(Wallets[i].label,i==selected)){Adjust(state,state->walletSelection,i);selected=i;}
             if(i==selected)ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -506,13 +605,16 @@ void WalletPage(ds::Shared* state) {
     int64_t wanted=Read(state->walletTargets[selected]);const int64_t step=1,fast=100;
     ImGui::SetNextItemWidth(nativeui::S(330));
     if(ImGui::InputScalar("##target",ImGuiDataType_S64,&wanted,&step,&fast,"%lld",ApplyOnEnter))
-        Set(state->walletTargets[selected],LONG(std::clamp<int64_t>(wanted,0,INT_MAX)));
+        Adjust(state,state->walletTargets[selected],LONG(std::clamp<int64_t>(wanted,0,INT_MAX)));
     ImGui::Indent(field);
     Note(MutedText,"%s","范围 0–2,147,483,647，输入后按回车确认。");
     Gap(6);
     const LONG status=Read(state->walletStatus);
     ImGui::BeginDisabled(status==1||status==2);
-    if(nativeui::Button("应用货币余额",nativeui::Size(330,56),true))RequestWallet(state);
+    if(nativeui::Button("应用货币余额",nativeui::Size(330,56),true)){
+        if(RequestWallet(state)) {walletPending=true;Sound(state,Cue::Tick);}
+        else Sound(state,Cue::Alert);
+    }
     ImGui::EndDisabled();
     if(status==1)Note(AccentText,"%s","等待游戏处理……");
     else if(status==2)Note(AccentText,"%s","正在应用……");
@@ -523,16 +625,69 @@ void WalletPage(ds::Shared* state) {
     Section("说明");
     Note(MutedText,"%s","只记住输入值，下次注入不会自动修改余额。手动设置的余额不叠加收益倍率；金币只属于本局，活动货币按期分别保存，过期活动不会因此重新开放。");
 }
+void SetSound(ds::Shared* state,bool enabled) {
+    ds::Set(state->panelSound,enabled);
+    Sound(state,enabled?Cue::Enable:Cue::Silence);
+}
+void Volume(ds::Shared* state) {
+    using namespace nativeui;
+    int volume=std::clamp(int(ds::Read(state->panelVolume)),1,100);
+    ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("音量");
+    ImGui::SameLine(S(86));ImGui::SetNextItemWidth(wrapRight-S(310));
+    // Keep the slider's mouse and keyboard handling. Reserve a separate
+    // column for the readout so the thumb can never cover the percentage.
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize,S(14));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0);
+    for(auto color:{ImGuiCol_SliderGrab,ImGuiCol_SliderGrabActive,ImGuiCol_FrameBg,ImGuiCol_FrameBgHovered,ImGuiCol_FrameBgActive})
+        ImGui::PushStyleColor(color,ImVec4(0,0,0,0));
+    if(ImGui::SliderInt("##volume",&volume,1,100,"",ImGuiSliderFlags_AlwaysClamp|ImGuiSliderFlags_NoInput))
+        ds::Set(state->panelVolume,volume);
+    ImGui::PopStyleColor(5);ImGui::PopStyleVar(2);
+    if(ImGui::IsItemDeactivatedAfterEdit())Sound(state,Cue::Tick);
+    const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+    const float hot=motion.Hover(),held=motion.Press(),mid=(a.y+b.y)*.5f;
+    const float edge=S(7)+2,track=b.x-a.x-2*edge;
+    const float thumb=a.x+edge+track*(volume-1)/99;
+    auto* draw=ImGui::GetWindowDrawList();
+    const float half=S(6+2*hot);
+    for(int i=0;i<32;++i) {
+        const float x=a.x+edge+track*i/32;
+        const float right=x+track/32-S(2);
+        const ImU32 fill=x<thumb?IM_COL32(230,169,66,255):IM_COL32(75,77,95,255);
+        draw->AddRectFilled({x,mid-half},{right,mid+half},ImGui::GetColorU32(fill));
+    }
+    const float h=S(14+held*3);
+    draw->AddRectFilled({thumb-S(7),mid-h},{thumb+S(7),mid+h},ImGui::GetColorU32(IM_COL32(137,82,29,255)));
+    draw->AddRectFilled({thumb-S(5),mid-h+S(2)},{thumb+S(5),mid+h-S(2)},ImGui::GetColorU32(IM_COL32(255,220,135,255)));
+    Diamond({thumb,mid},S(3),IM_COL32(255,248,212,255));
+    ImGui::SameLine(wrapRight-S(211));ImGui::TextColored(AccentText,"%d%%",volume);
+    ImGui::SameLine(wrapRight-S(120));
+    if(Button("试听",Size(120,46)))Sound(state,Cue::Apply);
+}
 void SettingsPage(ds::Shared* state) {
     using namespace ds;
-    Section("连接",true);
+    using nativeui::S;
+    Section("面板反馈",true);
+    bool animated=Read(state->panelMotion)!=0,sound=Read(state->panelSound)!=0;
+    if(CheckBox("界面动效",animated)) {
+        Set(state->panelMotion,animated);
+        Sound(state,animated?Cue::Enable:Cue::Disable);
+    }
+    ImGui::SameLine(wrapRight*.5f);
+    if(CheckBox("操作音效",sound))SetSound(state,sound);
+    Gap(3);
+    ImGui::BeginDisabled(!sound);
+    Volume(state);
+    ImGui::EndDisabled();
+    Note(MutedText,"%s","音量只影响面板。点击右上角的扬声器可快速静音。");
+    Section("连接");
     Toggle(state,"连接失败自动重试",AutoRetry);
-    Detail(MutedText,"%s","购买、保存等联网操作失败或超时时在后台自动重试，不再反复弹窗；关闭后恢复游戏的重试提示。");
+    Detail(MutedText,"%s","购买或保存失败时在后台自动重试。关闭后恢复游戏的重试提示。");
     if(const LONG pending=Read(state->syncPending);pending>0)Detail(AccentText,"后台等待重试 %ld 项。",pending);
     RowEnd();
     Section("快捷键");
     KeyLine("F2","显示或隐藏面板。面板关闭后，已开启的功能继续生效。");
-    KeyLine("F8","立即关闭全部功能。");
+    KeyLine("F8","关闭全部游戏功能，保留面板偏好。");
     Section("设置保存");
     Note(MutedText,"%s","开关和参数自动保存在修改器目录的 trainer.ini。游戏重启后重新运行启动器，设置会自动恢复。");
     if(Read(state->preferencesError))Note(BadText,"%s","设置保存失败，请检查修改器目录的写入权限。");
@@ -557,51 +712,137 @@ const PanelPage Pages[]={
     {"角色与解锁","临时解锁可随时关闭恢复；一键解锁会永久写入存档。",UnlockFeatures,false,UnlockPage},
     {"符文调整","只影响之后的重铸、精炼和挑战模式掉落。",RuneFeatures,false,RunePage},
     {"货币编辑","选择货币并输入目标余额，点击应用后写入存档。",0,true,WalletPage},
-    {"连接与设置","联网自动重试、快捷键和设置保存。",ConnectionFeatures,false,SettingsPage},
+    {"连接与设置","界面动效、操作音效、联网重试和快捷键。",ConnectionFeatures,false,SettingsPage},
 };
 constexpr int PageCount=int(std::size(Pages));
 
-// Sidebar entry: native button art, left-aligned name and a count of the
-// category's enabled switches.
-bool NavButton(const char* label,ImVec2 size,bool selected,int count) {
+static_assert(PageCount==int(nativeui::Icon::Sound));
+void Speaker(ds::Shared* state,ImVec2 size) {
     using namespace nativeui;
     const ImVec2 a=ImGui::GetCursorScreenPos(),b(a.x+size.x,a.y+size.y);
-    const bool clicked=ImGui::InvisibleButton(label,size);
-    const bool hovered=ImGui::IsItemHovered(),held=ImGui::IsItemActive();
-    auto* draw=ImGui::GetWindowDrawList();
-    Image(selected?Gold:Gray,a,b,hovered?IM_COL32_WHITE:IM_COL32(220,220,220,255));
-    if(held)draw->AddRectFilled(a,b,IM_COL32(0,0,0,38));
-    else if(hovered)draw->AddRectFilled(a,b,IM_COL32(255,255,255,20));
-    const float fontSize=S(28);
-    const ImVec2 text=ImGui::GetFont()->CalcTextSizeA(fontSize,FLT_MAX,0,label);
-    Text(ImVec2(a.x+S(14),a.y+(size.y-text.y)*.5f),label,fontSize);
-    if(count>0) {
-        char digits[8];std::snprintf(digits,sizeof(digits),"%d",count);
-        const float numberSize=S(20),height=S(26);
-        const ImVec2 number=ImGui::GetFont()->CalcTextSizeA(numberSize,FLT_MAX,0,digits);
-        const float width=std::max(height,number.x+S(12));
-        const ImVec2 p(b.x-S(10)-width,a.y+(size.y-height)*.5f),q(p.x+width,p.y+height);
-        draw->AddRectFilled(p,q,IM_COL32(28,25,32,235));
-        draw->AddRect(p,q,IM_COL32(232,190,90,255),0,0,S(2));
-        draw->AddText(ImGui::GetFont(),numberSize,ImVec2(p.x+(width-number.x)*.5f,p.y+(height-number.y)*.5f),IM_COL32(255,220,120,255),digits);
+    bool enabled=ds::Read(state->panelSound)!=0;
+    if(ImGui::InvisibleButton("##panel-sound",size,ImGuiButtonFlags_EnableNav)) {
+        enabled=!enabled;
+        SetSound(state,enabled);
     }
-    return clicked;
+    const float held=motion.Press();
+    ButtonFace(a,b,false,motion.Hover(),held);
+    const float mid=a.y+size.y*.5f+held*S(2);
+    Glyph(enabled?Icon::Sound:Icon::Mute,{a.x+S(30),mid},S(26),
+        enabled?IM_COL32(249,206,106,255):IM_COL32(211,207,206,255),IM_COL32(255,244,208,255));
+    char level[24];
+    std::snprintf(level,sizeof(level),"音效 %d%%",std::clamp(int(ds::Read(state->panelVolume)),1,100));
+    const char* label=enabled?level:"已静音";
+    if(enabled && motion.cueAge<.28f) {
+        const float t=Ease(motion.cueAge,.28f);
+        ImGui::GetWindowDrawList()->AddCircle({a.x+S(30),mid},S(13+9*t),ImGui::GetColorU32(IM_COL32(255,216,137,int(230*(1-t)))),0,S(2));
+    }
+    Text({a.x+S(51),mid-S(13)},label,S(26),enabled?IM_COL32(255,224,150,255):IM_COL32(225,222,223,255));
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s",enabled?"点击关闭面板音效":"点击开启面板音效");
+}
+void Banner(ds::Shared* state,bool& open) {
+    using namespace nativeui;
+    const ImVec2 a=ImGui::GetCursorScreenPos();
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float mid=a.y+S(30);
+    auto* draw=ImGui::GetWindowDrawList();
+    const auto warm=ImGui::GetColorU32(IM_COL32(144,81,25,94));
+    const auto clear=ImGui::GetColorU32(IM_COL32(113,78,36,0));
+    draw->AddRectFilledMultiColor(a,{a.x+width*.6f,a.y+S(60)},warm,clear,clear,warm);
+    Hearth({a.x+S(35),mid});
+    Text({a.x+S(75),mid-S(22)},"冒险设置",S(44),IM_COL32(255,237,196,255));
+    const float start=a.x+S(270),end=a.x+width-S(365);
+    if(end>start) {
+        const float center=(start+end)*.5f;
+        const ImU32 gold=ImGui::GetColorU32(IM_COL32(180,145,82,132));
+        draw->AddRectFilledMultiColor({start,mid},{center-S(16),mid+S(2)},clear,gold,gold,clear);
+        draw->AddRectFilledMultiColor({center+S(16),mid},{end,mid+S(2)},gold,clear,clear,gold);
+        Diamond({center,mid+S(1)},S(7),IM_COL32(180,142,75,255));
+        Diamond({center,mid+S(1)},S(3),IM_COL32(255,227,165,255));
+    }
+    ImGui::SetCursorScreenPos({a.x+width-S(337),a.y+S(3)});
+    Speaker(state,Size(183,54));
+    ImGui::SameLine(0,S(12));
+    if(Button("返回  F2",Size(142,54)))open=false;
+    ImGui::SetCursorScreenPos({a.x,a.y+S(Compact()?74.f:80.f)});
+}
+
+void Navigation(ds::Shared* state,int& page) {
+    using namespace nativeui;
+    // Register hit areas first. The old button loses its selected color in
+    // the very same frame that the next page becomes active.
+    const ImVec2 start=ImGui::GetCursorScreenPos(),size=Size(238,60);
+    const float pitch=S(70);
+    float hot[PageCount]{},held[PageCount]{};
+    bool focus[PageCount]{};
+    for(int i=0;i<PageCount;++i) {
+        ImGui::SetCursorScreenPos({start.x+S(10),start.y+i*pitch});
+        if(ImGui::InvisibleButton(Pages[i].name,size,ImGuiButtonFlags_EnableNav) && page!=i) {
+            page=i;Sound(state,Cue::Page);
+        }
+        hot[i]=motion.Hover();held[i]=motion.Press();
+        focus[i]=ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
+    }
+    motion.Select(page);
+    auto* draw=ImGui::GetWindowDrawList();
+    for(int i=0;i<PageCount;++i) {
+        const bool active=page==i;
+        const int count=EnabledCount(state,Pages[i].features);
+        const ImVec2 a(start.x+S(10),start.y+i*pitch),b(a.x+size.x,a.y+size.y);
+        const float mid=a.y+size.y*.5f+S(held[i]*2);
+        ButtonFace(a,b,active,hot[i],held[i],focus[i]);
+        const float nudge=motion.enabled?S(3*hot[i]):0;
+        Glyph(Icon(i),{a.x+S(28)+nudge,mid},S(28),
+            active?IM_COL32(70,43,21,255):IM_COL32(192,187,174,255),
+            active?IM_COL32(135,77,32,255):IM_COL32(255,222,148,255));
+        const float fontSize=S(27);
+        const ImVec2 at(a.x+S(51)+nudge,mid-fontSize*.5f);
+        if(active)draw->AddText(ImGui::GetFont(),fontSize,at,ImGui::GetColorU32(IM_COL32(40,28,13,255)),Pages[i].name);
+        else Text(at,Pages[i].name,fontSize,IM_COL32(242,240,236,255));
+        if(count>0) {
+            char digits[8];std::snprintf(digits,sizeof(digits),"%d",count);
+            const float numberSize=S(22),side=S(28);
+            const ImVec2 number=ImGui::GetFont()->CalcTextSizeA(numberSize,FLT_MAX,0,digits);
+            const ImVec2 p(b.x-S(14)-side,mid-side*.5f),q(p.x+side,p.y+side);
+            draw->AddRectFilled(p,q,ImGui::GetColorU32(IM_COL32(26,24,31,233)));
+            draw->AddRect(p,q,ImGui::GetColorU32(IM_COL32(195,155,87,255)),0,S(1));
+            draw->AddText(ImGui::GetFont(),numberSize,{p.x+(side-number.x)*.5f,mid-number.y*.5f},
+                ImGui::GetColorU32(IM_COL32(255,220,130,255)),digits);
+        }
+    }
+    const float y=start.y+size.y*.5f+pitch*motion.marker;
+    draw->AddRectFilled({start.x,y-S(17)},{start.x+S(4),y+S(17)},ImGui::GetColorU32(IM_COL32(255,200,86,255)));
 }
 void PageHeader(ds::Shared* state,const PanelPage& page) {
     using namespace nativeui;
     const ImVec2 at=ImGui::GetCursorScreenPos();
     const float right=at.x+ImGui::GetContentRegionAvail().x;
-    ImGui::PushFont(nullptr,S(28));ImGui::TextUnformatted(page.name);
+    ImGui::PushFont(nullptr,S(32));ImGui::TextUnformatted(page.name);
     const float titleHeight=ImGui::GetTextLineHeight();ImGui::PopFont();
+    auto* draw=ImGui::GetWindowDrawList();
     if(page.features) {
         char text[32];
-        std::snprintf(text,sizeof(text),"已开启 %d / %d",EnabledCount(state,page.features),std::popcount(unsigned(page.features)));
-        const float size=DetailSize();
+        const int enabled=EnabledCount(state,page.features),total=std::popcount(unsigned(page.features));
+        if(page.features==ConnectionFeatures)std::snprintf(text,sizeof(text),"%s",enabled?"自动重试已开启":"自动重试已关闭");
+        else std::snprintf(text,sizeof(text),"已开启 %d / %d",enabled,total);
+        const float size=DetailSize(),mid=at.y+titleHeight*.54f;
         const ImVec2 extent=ImGui::GetFont()->CalcTextSizeA(size,FLT_MAX,0,text);
-        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),size,ImVec2(right-extent.x,at.y+titleHeight-extent.y),ImGui::GetColorU32(AccentText),text);
+        const float left=right-extent.x;
+        draw->AddText(ImGui::GetFont(),size,{left,mid-extent.y*.5f},ImGui::GetColorU32(AccentText),text);
+        for(int i=0;i<total;++i) {
+            const float x=left-S(10+float(total-i)*14);
+            draw->AddRectFilled({x,mid-S(6)},{x+S(9),mid+S(6)},ImGui::GetColorU32(
+                i<enabled?IM_COL32(239,185,73,255):IM_COL32(81,81,99,255)));
+        }
     }
     Note(MutedText,"%s",page.note);
     ImGui::Separator();
+    const float y=ImGui::GetItemRectMin().y;
+    const float t=Ease(motion.pageAge,.27f);
+    const float x=at.x+std::min(S(122),right-at.x)*t;
+    draw->AddRectFilled({at.x,y-S(1)},{x,y+S(1)},ImGui::GetColorU32(IM_COL32(241,189,85,255)));
+    if(t<1)Diamond({x,y},S(5),IM_COL32(255,241,161,255));
 }
 void RiskNotice() {
     using namespace nativeui;
@@ -624,7 +865,7 @@ void RiskNotice() {
 void FooterStatus(ds::Shared* state,float height) {
     char buffer[96];const char* text=buffer;ImVec4 color=MutedText;
     if(ds::Read(state->preferencesError)) {text="设置保存失败，请检查修改器目录的写入权限。";color=WarnText;}
-    else std::snprintf(buffer,sizeof(buffer),"已开启 %d 项功能，数值输入后按回车应用",EnabledCount(state,ds::All));
+    else std::snprintf(buffer,sizeof(buffer),"已开启 %d 项游戏功能，数值输入后按回车应用",EnabledCount(state,ds::All));
     const ImVec2 at=ImGui::GetCursorScreenPos();
     const float wrap=std::max(1.0f,ImGui::GetContentRegionAvail().x),size=DetailSize();
     const ImVec2 extent=ImGui::GetFont()->CalcTextSizeA(size,FLT_MAX,wrap,text);
@@ -635,64 +876,78 @@ void FooterStatus(ds::Shared* state,float height) {
 namespace ds {
 void DrawPanel(Shared* state) {
     using namespace nativeui;
-    auto& io=ImGui::GetIO();scale=std::clamp(io.DisplaySize.y/1080.0f,.8f,1.65f);
-    const ImVec2 size(std::min(S(1080),io.DisplaySize.x-S(32)),std::min(S(840),io.DisplaySize.y-S(40)));
+    auto& io=ImGui::GetIO();
+    if(io.DisplaySize.x<1 || io.DisplaySize.y<1)return;
+    scale=std::min({std::clamp(io.DisplaySize.y/1080.0f,.8f,1.65f),io.DisplaySize.x/1000,io.DisplaySize.y/780});
+    const ImVec2 size(std::min(S(1120),io.DisplaySize.x-S(32)),std::min(S(870),io.DisplaySize.y-S(40)));
     const bool resized=panelScreen.x!=io.DisplaySize.x||panelScreen.y!=io.DisplaySize.y;
     panelScreen=io.DisplaySize;
+    motion.StartFrame(Read(state->panelMotion)!=0);
+    const float opening=Ease(motion.age,.20f);
     ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x-size.x)*.5f,(io.DisplaySize.y-size.y)*.5f),resized?ImGuiCond_Always:ImGuiCond_FirstUseEver);
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,115));
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(2,3,10,int(120*opening)));
     ImGui::SetNextWindowSize(size,ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,Size(26,22));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha,.35f+.65f*opening);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,Size(26,Compact()?20.f:22.f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,Size(9,8));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,Size(14,14));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,Size(14,Compact()?9.f:12.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,Size(9,5));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,S(14));
     ImGui::PushFont(nullptr,S(30));
     bool open=true;
-    if(ImGui::Begin("DUNGEON SLASHER  |  F2##trainer",nullptr,ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar)) {
-        Image(SlotBold,ImGui::GetWindowPos(),ImVec2(ImGui::GetWindowPos().x+size.x,ImGui::GetWindowPos().y+size.y));
-        Corners(ImGui::GetWindowPos(),ImVec2(ImGui::GetWindowPos().x+size.x,ImGui::GetWindowPos().y+size.y));
-        const ImVec2 heading=ImGui::GetCursorScreenPos();
-        const float width=ImGui::GetContentRegionAvail().x;
+    if(ImGui::Begin("DUNGEON SLASHER  |  F2##trainer",nullptr,ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoBackground)) {
+        const ImVec2 a=ImGui::GetWindowPos(),b(a.x+size.x,a.y+size.y);
         auto* draw=ImGui::GetWindowDrawList();
-        draw->AddRectFilledMultiColor(heading,ImVec2(heading.x+width,heading.y+S(70)),
-            IM_COL32(167,119,30,170),IM_COL32(45,43,52,0),IM_COL32(45,43,52,0),IM_COL32(167,119,30,100));
-        Text(ImVec2(heading.x+S(18),heading.y+S(7)),"冒险设置",S(44));
-        ImGui::SetCursorPosX(ImGui::GetWindowWidth()-S(164));
-        if(Button("返回  F2",Size(138,54)))open=false;
-        ImGui::SetCursorScreenPos(ImVec2(heading.x,heading.y+S(86)));
-        int page=std::clamp(ImGui::GetStateStorage()->GetInt(ImGui::GetID("Page"),0),0,PageCount-1);
-        ImGui::BeginChild("Navigation",ImVec2(S(216),ImGui::GetContentRegionAvail().y-S(6)),ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,Size(14,12));
-        for(int i=0;i<PageCount;++i) {
-            ImGui::PushID(i);
-            if(NavButton(Pages[i].name,Size(204,58),page==i,EnabledCount(state,Pages[i].features)))page=i;
-            ImGui::PopID();
-        }
-        ImGui::PopStyleVar();
-        ImGui::EndChild();ImGui::SameLine();
-        ImGui::GetStateStorage()->SetInt(ImGui::GetID("Page"),page);
+        Image(SlotBold,a,b,IM_COL32(246,229,215,255));
+        const float inset=S(10);
+        const auto top=ImGui::GetColorU32(IM_COL32(31,32,45,255)),bottom=ImGui::GetColorU32(IM_COL32(21,22,31,255));
+        draw->AddRectFilledMultiColor({a.x+inset,a.y+inset},{b.x-inset,b.y-inset},top,top,bottom,bottom);
+        draw->AddRect({a.x+inset,a.y+inset},{b.x-inset,b.y-inset},ImGui::GetColorU32(IM_COL32(139,115,82,190)),0,S(2));
+        Corners(a,b);
+        ResultSound(state,unlockPending,state->unlockStatus);
+        ResultSound(state,walletPending,state->walletStatus);
+        Banner(state,open);
+        auto* storage=ImGui::GetStateStorage();
+        const ImGuiID pageKey=ImGui::GetID("Page");
+        int page=std::clamp(storage->GetInt(pageKey,0),0,PageCount-1);
+        const ImVec2 nav=ImGui::GetCursorScreenPos();
+        const float navHeight=ImGui::GetContentRegionAvail().y;
+        draw->AddRectFilled({nav.x+S(260),nav.y},{nav.x+S(262),nav.y+navHeight},ImGui::GetColorU32(IM_COL32(80,79,92,176)));
+        ImGui::BeginChild("Navigation",ImVec2(S(262),navHeight-S(4)),ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar);
+        Navigation(state,page);
+        ImGui::EndChild();ImGui::SameLine(0,S(20));
+        storage->SetInt(pageKey,page);
         const PanelPage& current=Pages[page];
         ImGui::BeginGroup();
+        // Fade in content without moving its hit boxes, and keep
+        // each page's scroll and active controls separate.
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*(.46f+.54f*Ease(motion.pageAge,.15f)));
         PageHeader(state,current);
         if(current.risk)RiskNotice();
-        ImGui::BeginChild("FeatureContent",ImVec2(0,-S(86)));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,Size(14,4));
+        ImGui::PushID(page);
+        ImGui::BeginChild("FeatureContent",ImVec2(0,-S(Compact()?76.f:82.f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,Size(14,Compact()?3.f:4.f));
         wrapRight=ImGui::GetWindowWidth()-ImGui::GetStyle().ScrollbarSize;
         valueColumn=wrapRight-UnitWidth()-ImGui::GetStyle().ItemInnerSpacing.x-ValueWidth();
         current.draw(state);
         wrapRight=0;
         ImGui::PopStyleVar();
-        ImGui::EndChild();
+        ImGui::EndChild();ImGui::PopID();ImGui::PopStyleVar();
         ImGui::Separator();
-        if(Button("全部关闭  F8",Size(240,52)))Disable(state);
+        if(Button("全部关闭  F8",Size(220,52))) {
+            const bool active=Read(state->enabled)!=0;
+            Disable(state);
+            Sound(state,active?Cue::Disable:Cue::Tick);
+        }
         ImGui::SameLine();FooterStatus(state,S(52));
         ImGui::EndGroup();
     }
-    ImGui::End();ImGui::PopFont();ImGui::PopStyleVar(4);
+    ImGui::End();ImGui::PopFont();ImGui::PopStyleVar(7);
     if(!open)Set(state->panelVisible,0);
 }
-bool InstallOverlay(Shared* state) {
-    control = state;
+bool InstallOverlay(Shared* state,panel::SoundSink sound) {
+    control=state;soundSink=sound;
     WNDCLASSW cls{}; cls.hInstance = GetModuleHandleW(nullptr); cls.lpfnWndProc = DefWindowProcW;
     cls.lpszClassName = L"DungeonSlasherTrainer.D3D11Probe";
     ATOM atom = RegisterClassW(&cls);
@@ -727,6 +982,6 @@ void RemoveOverlayHooks() {
     if(presentAddress) { MH_DisableHook(presentAddress); MH_RemoveHook(presentAddress); }
     if(resizeAddress) { MH_DisableHook(resizeAddress); MH_RemoveHook(resizeAddress); }
     if(present1Address) { MH_DisableHook(present1Address); MH_RemoveHook(present1Address); }
-    std::lock_guard lock(mutex); Cleanup(); control=nullptr; presentAddress=nullptr; resizeAddress=nullptr;present1Address=nullptr;
+    std::lock_guard lock(mutex); Cleanup(); control=nullptr;soundSink=nullptr; presentAddress=nullptr; resizeAddress=nullptr;present1Address=nullptr;
 }
 }

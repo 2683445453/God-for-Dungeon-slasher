@@ -12,8 +12,42 @@
 #include <iostream>
 #include <vector>
 #include <iterator>
+#include <array>
 using Microsoft::WRL::ComPtr;
+namespace {
+using ds::panel::Cue;
+struct Feedback {Cue cue;int volume;};
+std::vector<Feedback> sounds;
+void RecordSound(Cue cue,int volume) {
+    sounds.push_back({cue,volume});
+}
+void ExpectSound(Cue cue,int volume=35) {
+    assert(sounds.size()==1 && sounds[0].cue==cue && sounds[0].volume==volume);
+    sounds.clear();
+}
+void CheckSounds() {
+    using namespace ds::panel;
+    std::array<int16_t,MaxSamples> full{},quiet{};
+    assert(!Samples(Cue::Silence,100,full) && !Samples(Cue(99),100,full));
+    for(Cue cue:{Cue::Open,Cue::Close,Cue::Page,Cue::Enable,Cue::Disable,Cue::Tick,Cue::Apply,Cue::Alert}) {
+        int count=Samples(cue,100,full);
+        assert(count>SampleRate/50 && count<=MaxSamples);
+        assert(Samples(cue,35,quiet)==count);
+        int peak=0;
+        for(int i=0;i<count;++i) {
+            assert(quiet[i]==full[i]*35/100);
+            peak=std::max(peak,std::abs(int(full[i])));
+        }
+        assert(peak>1000 && peak<32767);
+        assert(!Samples(cue,0,quiet) && !Samples(cue,100,std::span(quiet).first(count-1)));
+        assert(Samples(cue,200,quiet)==count && std::equal(quiet.begin(),quiet.begin()+count,full.begin()));
+    }
+    std::cout<<"PASS: eight embedded PCM cues, independent gain, mute, bounds and peak levels (no playback device)\n";
+}
+}
+
 void OverlaySmokeTest() {
+    CheckSounds();
     const wchar_t* name=L"DungeonSlasherTrainer.HiddenWARPTest";
     WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=DefWindowProcW;cls.lpszClassName=name;
     assert(RegisterClassW(&cls));RECT rect{0,0,960,760};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
@@ -25,6 +59,7 @@ void OverlaySmokeTest() {
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;ComPtr<IDXGISwapChain> chain;
     assert(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&desc,&chain,&device,nullptr,&context)));
     ds::Shared state{};state.state=ds::Ready;state.available=ds::All;state.clientHeartbeat=LONG(GetTickCount());
+    state.panelSound=1;state.panelMotion=1;state.panelVolume=35;
     state.damageMultiplier=3500;state.goldMultiplier=5000;state.rewardMultiplier=10000;
     state.runePowderMultiplier=5000;state.diamondMultiplier=3000;
     state.sinPoints=73;
@@ -34,7 +69,7 @@ void OverlaySmokeTest() {
     state.skillInventorySlots=50;state.skillInventoryAllowed=50;
     state.buffAllowed=6;state.buffEquipped=6;state.buffStatus=1;
     state.enabled=ds::God|ds::Damage|ds::Gold|ds::Skins|ds::Pets|ds::BuffCapacity;
-    assert(MH_Initialize()==MH_OK && ds::InstallOverlay(&state) && MH_ApplyQueued()==MH_OK);
+    assert(MH_Initialize()==MH_OK && ds::InstallOverlay(&state,RecordSound) && MH_ApplyQueued()==MH_OK);
     assert(state.overlayState==1);state.panelCommand=2;
     ComPtr<ID3D11Texture2D> buffer;ComPtr<ID3D11RenderTargetView> target;
     assert(SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(&buffer))));assert(SUCCEEDED(device->CreateRenderTargetView(buffer.Get(),nullptr,&target)));
@@ -64,7 +99,9 @@ void OverlaySmokeTest() {
     BITMAPFILEHEADER header{};header.bfType=0x4d42;header.bfOffBits=sizeof(header)+sizeof(BITMAPINFOHEADER);header.bfSize=header.bfOffBits+DWORD(bitmap.size());
     BITMAPINFOHEADER info{};info.biSize=sizeof(info);info.biWidth=LONG(width);info.biHeight=LONG(height);info.biPlanes=1;info.biBitCount=32;info.biCompression=BI_RGB;
     std::ofstream out(file,std::ios::binary);out.write(reinterpret_cast<char*>(&header),sizeof(header));out.write(reinterpret_cast<char*>(&info),sizeof(info));out.write(reinterpret_cast<char*>(bitmap.data()),bitmap.size());assert(out.good());out.close();
+    ExpectSound(Cue::Open);
     state.panelCommand=3;chain->Present(0,0);assert(state.panelVisible==0 && state.overlayFrames==3);
+    ExpectSound(Cue::Close);
     state.panelCommand=1;state.clientHeartbeat=LONG(GetTickCount());chain->Present(0,0);assert(state.panelVisible==1 && state.overlayFrames==4);
     context->OMSetRenderTargets(0,nullptr,nullptr);target.Reset();buffer.Reset();staging.Reset();
     assert(SUCCEEDED(chain->ResizeBuffers(1,1024,768,DXGI_FORMAT_UNKNOWN,0)));
@@ -74,6 +111,7 @@ void OverlaySmokeTest() {
         DXGI_PRESENT_PARAMETERS parameters{};state.clientHeartbeat=LONG(GetTickCount());
         assert(SUCCEEDED(modern->Present1(0,0,&parameters)) && state.overlayFrames==6);
     }
+    ExpectSound(Cue::Open);
     auto frames=state.overlayFrames;
     state.clientHeartbeat=LONG(GetTickCount()-4000);chain->Present(0,0);assert(state.panelVisible==0 && state.overlayFrames==frames);
     modern.Reset();
@@ -83,7 +121,7 @@ void OverlaySmokeTest() {
     chain.Reset();context.Reset();device.Reset();
     assert(reinterpret_cast<WNDPROC>(GetWindowLongPtrW(window,GWLP_WNDPROC))==DefWindowProcW);
     assert(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&desc,&chain,&device,nullptr,&context)));
-    assert(MH_Initialize()==MH_OK && ds::InstallOverlay(&state) && MH_ApplyQueued()==MH_OK);
+    assert(MH_Initialize()==MH_OK && ds::InstallOverlay(&state,RecordSound) && MH_ApplyQueued()==MH_OK);
     state.panelCommand=2;state.clientHeartbeat=LONG(GetTickCount());chain->Present(0,0);assert(state.overlayFrames==frames+1);
     ComPtr<IDXGISwapChain> replacement;
     assert(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&desc,&replacement,nullptr,nullptr,nullptr)));
@@ -99,6 +137,12 @@ void OverlaySmokeTest() {
     state.challengeNormalChance=1000;state.challengeBossChance=5000;state.challengeQuantity=3;state.enabled|=ds::RuneMaximum|ds::ChallengeRate|ds::ChallengeQuantity;
     state.walletSelection=0;state.walletTargets[0]=100000;state.walletReadIndex=0;state.walletReadStatus=1;state.walletBalance=INT_MIN;
     state.enabled|=ds::NoCooldown|ds::AutoRetry;
+    auto& io=ImGui::GetIO();
+    auto layoutFrame=[&](ImVec2 screen) {
+        io.DisplaySize=screen;io.DeltaTime=1.0f/60;
+        ImGui::NewFrame();ds::DrawPanel(&state);ImGui::Render();
+    };
+    sounds.clear();
     // One preview per sidebar category, in sidebar order.
     const wchar_t* previews[]={L"panel-combat.bmp",L"panel-income.bmp",L"panel-capacity.bmp",L"panel-unlocks.bmp",
         L"panel-runes.bmp",L"panel-wallet.bmp",L"panel-settings.bmp"};
@@ -107,6 +151,8 @@ void OverlaySmokeTest() {
         auto* root=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");assert(root);
         root->StateStorage.SetInt(root->GetID("Page"),tabIndex);
         for(auto* child:root->DC.ChildWindows)ImGui::SetScrollY(child,0);
+        // Let the opening and tab transition settle at a fixed time step.
+        for(int i=0;i<24;++i)layoutFrame({float(previewDesc.Width),float(previewDesc.Height)});
         for(int frame=0;frame<2;++frame){previewContext->ClearRenderTargetView(previewView.Get(),clear);state.clientHeartbeat=LONG(GetTickCount());assert(SUCCEEDED(replacement->Present(0,0)));}
         assert(root->StateStorage.GetInt(root->GetID("Page"))==tabIndex && root->ScrollMax.y==0);
         assert(root->Pos.x>=0 && root->Pos.y>=0 && root->Pos.x+root->Size.x<=ImGui::GetIO().DisplaySize.x+1 && root->Pos.y+root->Size.y<=ImGui::GetIO().DisplaySize.y+1);
@@ -126,28 +172,26 @@ void OverlaySmokeTest() {
     }
     // Exercise layout and category activation at real game aspect ratios,
     // independently of the hidden Win32 fixture's client rectangle.
-    auto& io=ImGui::GetIO();
-    auto layoutFrame=[&](ImVec2 screen) {
-        io.DisplaySize=screen;io.DeltaTime=1.0f/60;
-        ImGui::NewFrame();ds::DrawPanel(&state);ImGui::Render();
-    };
-    for(ImVec2 screen:{ImVec2(800,600),ImVec2(1280,720),ImVec2(1920,1080),ImVec2(2560,1600)}) {
+    for(ImVec2 screen:{ImVec2(640,480),ImVec2(800,600),ImVec2(1024,640),ImVec2(1280,720),
+                       ImVec2(1920,1080),ImVec2(3440,1440),ImVec2(3840,2160),ImVec2(2560,1600)}) {
         for(int page=0;page<pageCount;++page) {
             auto* root=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");
             root->StateStorage.SetInt(root->GetID("Page"),page);
             layoutFrame(screen);layoutFrame(screen);
             assert(root->ScrollMax.y==0 && root->ScrollMax.x==0);
             assert(root->Pos.x>=0 && root->Pos.y>=0 && root->Pos.x+root->Size.x<=screen.x+1 && root->Pos.y+root->Size.y<=screen.y+1);
+            assert(root->DC.ChildWindows[0]->ScrollMax.y==0);
             for(auto* child:root->DC.ChildWindows)assert(child->ScrollMax.x==0);
         }
     }
     auto* root=ImGui::FindWindowByName("DUNGEON SLASHER  |  F2##trainer");
     auto* nav=root->DC.ChildWindows[0];
-    const ImVec2 large(2560,1600);
+    ImVec2 clickScreen(2560,1600);
+    assert(sounds.empty());
     auto clickAt=[&](ImVec2 point) {
-        io.AddMousePosEvent(point.x,point.y);layoutFrame(large);
-        io.AddMouseButtonEvent(0,true);layoutFrame(large);
-        io.AddMouseButtonEvent(0,false);layoutFrame(large);
+        io.AddMousePosEvent(point.x,point.y);layoutFrame(clickScreen);
+        io.AddMouseButtonEvent(0,true);layoutFrame(clickScreen);
+        io.AddMouseButtonEvent(0,false);layoutFrame(clickScreen);
         return root->StateStorage.GetInt(root->GetID("Page"));
     };
     // Click down the whole sidebar: every category is reachable, in order.
@@ -158,13 +202,17 @@ void OverlaySmokeTest() {
     }
     assert((reached==std::vector<int>{0,1,2,3,4,5,6}));
     assert(clickAt(ImVec2(nav->Pos.x+60,nav->Pos.y+30))==0);
-    std::cout<<"PASS: seven native-style categories, sidebar mouse activation in order, 800x600/720p/1080p/1600p layout and viewport bounds\n";
+    std::cout<<"PASS: seven native-style categories, sidebar mouse activation in order, eight layouts from 640x480 to 4K incl. ultrawide\n";
+    assert(sounds.size()==pageCount+1);
+    for(auto sound:sounds)assert(sound.cue==Cue::Page && sound.volume==35);
+    sounds.clear();
     // Compare the pixels inside the same switch before hover, during hover,
     // while held, and in the frame in which the click changes its state.
     const ImVec2 switchScreen(float(previewDesc.Width),float(previewDesc.Height));
     io.MouseDrawCursor=false;
     io.AddMousePosEvent(0,0);layoutFrame(switchScreen);layoutFrame(switchScreen);
     auto* features=root->DC.ChildWindows[1];ImGui::SetScrollY(features,0);layoutFrame(switchScreen);
+    for(int i=0;i<20;++i)layoutFrame(switchScreen);
     const ImVec2 start=features->DC.CursorStartPos;
     const ImGuiID god=features->GetID("无敌");
     // A section title precedes the first switch; find the switch's top edge.
@@ -177,33 +225,116 @@ void OverlaySmokeTest() {
     io.AddMousePosEvent(0,0);layoutFrame(switchScreen);
     ID3D11RenderTargetView* switchTarget=previewView.Get();
     previewContext->OMSetRenderTargets(1,&switchTarget,nullptr);
-    auto switchPixels=[&] {
+    auto regionPixels=[&](int x,int y,int w,int h) {
         previewContext->ClearRenderTargetView(switchTarget,clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         previewContext->CopyResource(previewStaging.Get(),previewBuffer.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         assert(SUCCEEDED(previewContext->Map(previewStaging.Get(),0,D3D11_MAP_READ,0,&mapped)));
         std::vector<unsigned char> pixels;
-        for(int y=int(mouse.y)-7;y<int(mouse.y)+7;++y) {
-            const auto* row=static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch+(int(mouse.x)-7)*4;
-            pixels.insert(pixels.end(),row,row+14*4);
+        pixels.reserve(w*h*4);
+        for(int i=0;i<h;++i) {
+            const auto* row=static_cast<const unsigned char*>(mapped.pData)+(y+i)*mapped.RowPitch+x*4;
+            pixels.insert(pixels.end(),row,row+w*4);
         }
         previewContext->Unmap(previewStaging.Get(),0);
         return pixels;
     };
+    auto switchPixels=[&] {return regionPixels(int(mouse.x)-7,int(mouse.y)-7,14,14);};
+    auto pixelsOfFrame=[&] {return regionPixels(0,0,int(previewDesc.Width),int(previewDesc.Height));};
     assert(state.enabled&ds::God);
     const auto enabledPixels=switchPixels();
     io.AddMousePosEvent(mouse.x,mouse.y);layoutFrame(switchScreen);
     assert(ImGui::GetCurrentContext()->HoveredId==god && switchPixels()==enabledPixels);
     io.AddMouseButtonEvent(0,true);layoutFrame(switchScreen);
-    assert(ImGui::GetActiveID()==god && switchPixels()==enabledPixels);
+    assert(ImGui::GetActiveID()==god && switchPixels()==enabledPixels && sounds.empty());
     io.AddMouseButtonEvent(0,false);layoutFrame(switchScreen);
     const auto disabledPixels=switchPixels();
     assert(!(state.enabled&ds::God) && disabledPixels!=enabledPixels);
+    ExpectSound(Cue::Disable);
     io.AddMousePosEvent(0,0);layoutFrame(switchScreen);
     assert(switchPixels()==disabledPixels);
-    previewContext->OMSetRenderTargets(0,nullptr,nullptr);
     std::cout<<"PASS: switch stays visible on hover/press and updates on click\n";
+    // Exercise the real controls through ImGui IO. Never send desktop
+    // input or open a physical playback device in this test.
+    clickScreen=switchScreen;
+    auto locate=[&](ImGuiWindow* window,const char* label,float xFraction) {
+        const ImGuiID id=window->GetID(label);
+        ImVec2 at(window->Pos.x+window->Size.x*xFraction,window->Pos.y+5);
+        for(;at.y<window->Pos.y+window->Size.y;at.y+=8) {
+            io.AddMousePosEvent(at.x,at.y);layoutFrame(switchScreen);
+            if(ImGui::GetCurrentContext()->HoveredId==id)return at;
+        }
+        std::cerr<<"Panel control not reachable: "<<label<<std::endl;
+        assert(false);return at;
+    };
+    clickAt(mouse);ExpectSound(Cue::Enable);
+    const auto enabledBefore=state.enabled;
+    assert(clickAt(locate(nav,"连接与设置",.3f))==6);
+    ExpectSound(Cue::Page);
+    layoutFrame(switchScreen);
+    auto* settings=root->DC.ChildWindows[1];
+    const auto motionButton=locate(settings,"界面动效",.06f);
+    const auto soundButton=locate(settings,"操作音效",.56f);
+    const auto slider=locate(settings,"##volume",.58f);
+    const auto listen=locate(settings,"试听",.91f);
+    const auto mute=locate(root,"##panel-sound",.78f);
+    assert(sounds.empty());
+    clickAt(slider);
+    int volume=state.panelVolume;
+    assert(volume>40 && volume<100);
+    ExpectSound(Cue::Tick,volume);
+    clickAt(listen);ExpectSound(Cue::Apply,volume);
+    clickAt(mute);ExpectSound(Cue::Silence,0);
+    assert(!state.panelSound && state.panelMotion && state.enabled==enabledBefore);
+    clickAt({slider.x-75,slider.y});clickAt(listen);
+    assert(state.panelVolume==volume && sounds.empty());
+    clickAt(motionButton);
+    assert(!state.panelMotion && !state.panelSound);
+    io.AddMousePosEvent(0,0);layoutFrame(switchScreen);
+    auto stationary=pixelsOfFrame();
+    for(int i=0;i<30;++i)layoutFrame(switchScreen);
+    assert(pixelsOfFrame()==stationary);
+    assert(clickAt(locate(nav,"战斗与移动",.3f))==0);
+    clickAt(mouse);clickAt(mouse);
+    assert(clickAt(locate(nav,"连接与设置",.3f))==6);
+    assert(sounds.empty() && state.enabled==enabledBefore);
+    clickAt(soundButton);ExpectSound(Cue::Enable,volume);
+    assert(!state.panelMotion && state.panelSound);
+    clickAt(motionButton);ExpectSound(Cue::Enable,volume);
+    assert(state.panelMotion && state.panelSound && state.enabled==enabledBefore);
+    io.AddMousePosEvent(0,0);layoutFrame(switchScreen);
+    auto animated=pixelsOfFrame();
+    for(int i=0;i<30;++i)layoutFrame(switchScreen);
+    assert(pixelsOfFrame()!=animated && sounds.empty());
+    clickAt(soundButton);ExpectSound(Cue::Silence,0);
+    state.clientHeartbeat=LONG(GetTickCount());state.panelCommand=3;
+    assert(SUCCEEDED(replacement->Present(0,0)) && !state.panelVisible);
+    state.clientHeartbeat=LONG(GetTickCount());state.panelCommand=2;
+    assert(SUCCEEDED(replacement->Present(0,0)) && state.panelVisible);
+    assert(sounds.empty() && !state.panelSound && state.panelVolume==volume);
+    clickAt(mute);ExpectSound(Cue::Enable,volume);
+    // Exercise both result sounds with synthetic status transitions only.
+    // This fixture has no game runtime, save data or command consumer.
+    assert(clickAt(locate(nav,"角色与解锁",.3f))==3);ExpectSound(Cue::Page,volume);
+    layoutFrame(switchScreen);
+    const auto action=locate(root->DC.ChildWindows[1],"一键永久解锁技能和圣物",.25f);
+    state.clientHeartbeat=LONG(GetTickCount());
+    clickAt(action);ExpectSound(Cue::Tick,volume);
+    assert(state.unlockStatus==1);
+    state.unlockCommand=0;state.unlockStatus=2;layoutFrame(switchScreen);
+    assert(sounds.empty());
+    state.unlockStatus=-1;layoutFrame(switchScreen);ExpectSound(Cue::Alert,volume);
+    for(int i=0;i<10;++i)layoutFrame(switchScreen);
+    assert(sounds.empty());
+    clickAt(action);ExpectSound(Cue::Tick,volume);
+    state.unlockCommand=0;state.unlockStatus=3;layoutFrame(switchScreen);
+    ExpectSound(Cue::Apply,volume);
+    layoutFrame(switchScreen);assert(sounds.empty());
+    clickAt(locate(root,"全部关闭  F8",.39f));ExpectSound(Cue::Disable,volume);
+    assert(state.enabled==0 && state.panelSound && state.panelMotion && state.panelVolume==volume);
+    std::cout<<"PASS: mouse-only feedback controls, mute across close/reopen, slider, audition, F8, animated vs static pixels\n";
+    previewContext->OMSetRenderTargets(0,nullptr,nullptr);
     previewView.Reset();previewStaging.Reset();previewBuffer.Reset();previewContext.Reset();previewDevice.Reset();
     ds::RemoveOverlayHooks();assert(MH_Uninitialize()==MH_OK);
     replacement.Reset();

@@ -54,13 +54,14 @@ inline float S(float value) {return value*scale;}
 inline ImVec2 Size(float x,float y) {return ImVec2(S(x),S(y));}
 inline void Image(Art art,ImVec2 a,ImVec2 b,ImU32 tint=IM_COL32_WHITE) {
     const auto& sprite=sprites[art]; auto* draw=ImGui::GetWindowDrawList();
+    tint=ImGui::GetColorU32(tint);
     if(!sprite.view) {
         if(art==Check) {
-            draw->AddLine(ImVec2(a.x,a.y+(b.y-a.y)*.5f),ImVec2(a.x+(b.x-a.x)*.35f,b.y),IM_COL32_WHITE,S(3));
-            draw->AddLine(ImVec2(a.x+(b.x-a.x)*.35f,b.y),ImVec2(b.x,a.y),IM_COL32_WHITE,S(3));
+            draw->AddLine(ImVec2(a.x,a.y+(b.y-a.y)*.5f),ImVec2(a.x+(b.x-a.x)*.35f,b.y),tint,S(3));
+            draw->AddLine(ImVec2(a.x+(b.x-a.x)*.35f,b.y),ImVec2(b.x,a.y),tint,S(3));
         } else {
-            draw->AddRectFilled(a,b,art==Gold?IM_COL32(167,123,40,255):IM_COL32(48,47,56,255));
-            draw->AddRect(a,b,IM_COL32(160,153,151,255));
+            draw->AddRectFilled(a,b,ImGui::GetColorU32(art==Gold?IM_COL32(231,181,72,255):IM_COL32(46,48,63,255)));
+            draw->AddRect(a,b,ImGui::GetColorU32(IM_COL32(128,124,129,255)));
         }
         return;
     }
@@ -79,9 +80,8 @@ inline void Image(Art art,ImVec2 a,ImVec2 b,ImU32 tint=IM_COL32_WHITE) {
 }
 inline void Text(ImVec2 at,const char* text,float size,ImU32 color=IM_COL32_WHITE) {
     auto* draw=ImGui::GetWindowDrawList();const float offset=S(1);
-    for(ImVec2 delta:{ImVec2(-offset,0),ImVec2(offset,0),ImVec2(0,-offset),ImVec2(0,offset)})
-        draw->AddText(ImGui::GetFont(),size,ImVec2(at.x+delta.x,at.y+delta.y),IM_COL32(0,0,0,255),text);
-    draw->AddText(ImGui::GetFont(),size,at,color,text);
+    draw->AddText(ImGui::GetFont(),size,ImVec2(at.x,at.y+offset),ImGui::GetColorU32(IM_COL32(0,0,0,190)),text);
+    draw->AddText(ImGui::GetFont(),size,at,ImGui::GetColorU32(color),text);
 }
 inline void Corners(ImVec2 a,ImVec2 b) {
     const auto& sprite=sprites[SlotBold];
@@ -94,26 +94,39 @@ inline void Corners(ImVec2 a,ImVec2 b) {
             const float v=sprite.border[y?1:3]/sprite.height;
             if(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest)draw->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest);
             draw->AddImage((ImTextureID)(intptr_t)sprite.view.Get(),p,ImVec2(p.x+side,p.y+side),
-                ImVec2(x?1-u:0,y?1-v:0),ImVec2(x?1:u,y?1:v));
+                ImVec2(x?1-u:0,y?1-v:0),ImVec2(x?1:u,y?1:v),ImGui::GetColorU32(IM_COL32(255,222,159,255)));
             if(ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear)draw->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear);
         } else {
             ImVec2 corner(x?p.x+side:p.x,y?p.y+side:p.y);
-            draw->AddLine(corner,ImVec2(x?p.x:p.x+side,corner.y),IM_COL32(220,205,176,255),S(3));
-            draw->AddLine(corner,ImVec2(corner.x,y?p.y:p.y+side),IM_COL32(220,205,176,255),S(3));
+            draw->AddLine(corner,ImVec2(x?p.x:p.x+side,corner.y),ImGui::GetColorU32(IM_COL32(220,205,176,255)),S(3));
+            draw->AddLine(corner,ImVec2(corner.x,y?p.y:p.y+side),ImGui::GetColorU32(IM_COL32(220,205,176,255)),S(3));
         }
     }
 }
+}
+
+#include "panel-style.h"
+
+namespace nativeui {
+inline void ButtonFace(ImVec2 a,ImVec2 b,bool accent,float hot,float held,bool focus=ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+    auto* draw=ImGui::GetWindowDrawList();
+    const int l=int(139+hot*58-held*28);
+    Image(accent?Gold:Gray,a,b,accent?IM_COL32_WHITE:IM_COL32(l,l+6,l+26,255));
+    const ImVec2 p(a.x+S(4),a.y+S(4)),q(b.x-S(4),b.y-S(4));
+    if(accent)draw->AddRectFilled(p,q,ImGui::GetColorU32(IM_COL32(255,224,116,int(32+hot*34))));
+    if(held>0)draw->AddRectFilled(p,q,ImGui::GetColorU32(IM_COL32(12,11,18,int(55*held))));
+    if(hot>0 || focus)draw->AddRect(p,q,ImGui::GetColorU32(IM_COL32(255,221,142,focus?255:int(204*hot))),0,S(2));
+}
 inline bool Button(const char* label,ImVec2 size,bool accent=false) {
     ImVec2 a=ImGui::GetCursorScreenPos(),b(a.x+size.x,a.y+size.y);
-    bool hover=ImGui::IsMouseHoveringRect(a,b);
-    Image(accent?Gold:Gray,a,b,hover?IM_COL32_WHITE:IM_COL32(220,220,220,255));
-    ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(1,1,1,.08f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(0,0,0,.15f));
-    ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(0,0,0,0));
-    bool clicked=ImGui::Button(label,size);ImGui::PopStyleColor(4);
-    ImVec2 text=ImGui::CalcTextSize(label);
-    Text(ImVec2(a.x+(size.x-text.x)/2,a.y+(size.y-text.y)/2),label,ImGui::GetFontSize());
+    const bool clicked=ImGui::InvisibleButton(label,size,ImGuiButtonFlags_EnableNav);
+    const float held=motion.Press(),hot=motion.Hover();
+    ButtonFace(a,b,accent,hot,held);
+    const float fontSize=S(27);
+    const ImVec2 text=ImGui::GetFont()->CalcTextSizeA(fontSize,FLT_MAX,0,label);
+    const ImVec2 at(a.x+(size.x-text.x)/2,a.y+(size.y-text.y)/2+S(held*2));
+    if(accent)ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),fontSize,at,ImGui::GetColorU32(IM_COL32(42,27,13,255)),label);
+    else Text(at,label,fontSize);
     return clicked;
 }
 }

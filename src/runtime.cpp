@@ -550,7 +550,7 @@ DWORD WINAPI Worker(void*) {
         for (size_t i = 0; i < created; ++i) MH_RemoveHook(base + ds::Targets[i].rva);
         MH_Uninitialize(); Fail(13, L"钩子创建失败；未启用任何修改。"); return 13;
     }
-    bool overlay = ds::InstallOverlay(shared);
+    bool overlay = ds::InstallOverlay(shared,ds::panel::Post);
     for (const auto& target : ds::Targets) MH_QueueEnableHook(base + target.rva);
     status = MH_ApplyQueued();
     if (status != MH_OK) {
@@ -580,7 +580,7 @@ DWORD WINAPI Worker(void*) {
                 } else ds::Set(shared->preferencesError,1);
             }
         } else if (!ds::Fresh(GetTickCount(), DWORD(ds::Read(shared->clientHeartbeat)))) ds::Disable(shared);
-        Sleep(100);
+        ds::panel::WaitForSound(100);
     }
 }
 #endif

@@ -2,7 +2,7 @@
 // then exercise object migration, UI callbacks and indexed save/load.
 bool CapacityNativeBuffFull(int count) {
     unsigned char bytes[]={0x8b,0xca,0,0,0,0x0f,0x9d,0xc0,0x0f,0xb6,0xc0,0xc3};
-    memcpy(bytes+2,reinterpret_cast<void*>(gameBase+0x10e5ee8),3);
+    memcpy(bytes+2,reinterpret_cast<void*>(gameBase+0x10f4b88),3);
     void* code=VirtualAlloc(nullptr,sizeof(bytes),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);assert(code);
     memcpy(code,bytes,sizeof(bytes));DWORD old=0;assert(VirtualProtect(code,sizeof(bytes),PAGE_EXECUTE_READ,&old));
     FlushInstructionCache(GetCurrentProcess(),code,sizeof(bytes));
@@ -12,7 +12,7 @@ bool CapacityNativeBuffFull(int count) {
 bool CapacityNativeBuffSwap(int index,bool second) {
     // Preserve the native lea eax,[rsi/rdi-normal] and cmp eax,buffs-1.
     std::vector<unsigned char> bytes{static_cast<unsigned char>(second?0x57:0x56),0x8b,static_cast<unsigned char>(second?0xf9:0xf1)};
-    auto* native=reinterpret_cast<unsigned char*>(gameBase+(second?0x1111338:0x11112ae));
+    auto* native=reinterpret_cast<unsigned char*>(gameBase+(second?0x1120868:0x11207de));
     bytes.insert(bytes.end(),native,native+6);
     bytes.insert(bytes.end(),{0x0f,0x96,0xc0,0x0f,0xb6,0xc0,static_cast<unsigned char>(second?0x5f:0x5e),0xc3});
     void* code=VirtualAlloc(nullptr,bytes.size(),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);assert(code);
@@ -58,7 +58,7 @@ void ExpandedCapacityTests(ds::Shared& data,const void* method) {
     assert(skillCurrentSlots==6&&skillCurrentBuffSlots==6&&skillCurrentBackpack==6&&grown.size()==24);
     assert(grown[6]==native[6]&&grown[7]==native[7]&&grown[12]==native[8]&&ArtiInt(grown[12],0x3c)==7);
     for(int i=8;i<12;++i)assert(ArtiInt(grown[i],0x14)==-1);
-    assert(CapacityEightValue(capacitySkillOwner,0x1203f28,method)==12&&CapacityEightValue(artiOwner,0x1203f28,method)==8);
+    assert(CapacityEightValue(capacitySkillOwner,0x12142c8,method)==12&&CapacityEightValue(artiOwner,0x12142c8,method)==8);
     assert(MH_CreateHook(reinterpret_cast<void*>(&CapacityBuffUiFixture),reinterpret_cast<void*>(&OnViewerSkillBuffEquipInit),reinterpret_cast<void**>(&originalViewerSkillBuffEquipInit))==MH_OK);
     assert(MH_EnableHook(reinterpret_cast<void*>(&CapacityBuffUiFixture))==MH_OK);
     originalSkillBuffEquipInit=originalViewerSkillBuffEquipInit;
@@ -93,18 +93,29 @@ void ExpandedCapacityTests(ds::Shared& data,const void* method) {
     void* save=ArtiObject(0xb4);void* skillRecords=ArtiList();void* artifactRecords=ArtiList();
     for(int index:{49,50,51,52,55,105}){void* item=ArtiObject(ArtiItemClass);Put(item,0x10,200+index);Put(item,0x14,index);ArtiAdd(skillRecords,item);}
     for(int index:{49,99}){void* item=ArtiObject(ArtiItemClass);Put(item,0x14,100+index);Put(item,0x18,index);ArtiAdd(artifactRecords,item);}
-    // Build 26103048 moved these fields by eight bytes. The old skill-list
-    // and capacity offsets now contain dictionary/state references.
+    // Exercise the real save layout with nonempty neighbours around the
+    // list and the capacity marker. Neither preview nor resume may touch them.
     void* hasteDict=ArtiObject(0xb4);void* artifactStates=ArtiObject(0xb4);
-    Put(save,0x1da0,hasteDict);Put(save,0x1dc8,artifactStates);
-    Put(save,0x1d98,skillRecords);Put(save,0x1db8,artifactRecords);Put(save,0x1dc0,50);StampArtifactSave(artiOwner,save);
+    Put(save,SaveLayoutFixture::Haste,hasteDict);Put(save,SaveLayoutFixture::SkillCount,37);
+    Put(save,SaveLayoutFixture::ArtifactStates,artifactStates);
+    Put(save,SaveLayoutFixture::Skills,skillRecords);Put(save,SaveLayoutFixture::Artifacts,artifactRecords);
+    auto checkAdjacentFields=[&] {
+        void* reference=nullptr;
+        assert(ArtiInt(save,SaveLayoutFixture::SkillCount)==37);
+        assert(Field(save,SaveLayoutFixture::Haste,reference)&&reference==hasteDict);
+        assert(Field(save,SaveLayoutFixture::Artifacts,reference)&&reference==artifactRecords);
+        assert(Field(save,SaveLayoutFixture::ArtifactStates,reference)&&reference==artifactStates);
+    };
+    Put(save,SaveLayoutFixture::ArtifactNum,50);StampArtifactSave(artiOwner,save);
+    checkAdjacentFields();
     int p=0,a=0,b=0,n=0,sb=0,buffs=0;
-    assert(ds::artifacts::LoadLayout(ArtiInt(save,0x1dc0),p,a,b,n,sb,buffs)&&p==50&&b==50&&n==50&&sb==50&&buffs==6);
-    RestoreArtifactSavePreview(save);assert(ArtiInt(save,0x1dc0)==50&&SavedLayout(save,p,a,b,n,sb,buffs)&&buffs==6);
+    assert(ds::artifacts::LoadLayout(ArtiInt(save,SaveLayoutFixture::ArtifactNum),p,a,b,n,sb,buffs)&&p==50&&b==50&&n==50&&sb==50&&buffs==6);
+    RestoreArtifactSavePreview(save);assert(ArtiInt(save,SaveLayoutFixture::ArtifactNum)==50&&SavedLayout(save,p,a,b,n,sb,buffs)&&buffs==6);
+    checkAdjacentFields();
     data.enabled=0;OnSkillLoad(capacitySkillOwner,save,method);assert(!skillLoadFailed&&skillCurrentSlots==50&&skillCurrentBuffSlots==6&&skillCurrentBackpack==50&&data.buffStatus==2);
     auto loaded=CapacitySkills(capacitySkillOwner);for(int i:{49,50,51,52,55,105})assert(ArtiInt(loaded[i],0x14)==200+i);
     artiOwner=ArtiSetup();OnArtifactLoad(artiOwner,save,method);assert(!artifactLoadFailed&&artifactTracking.backpack==50&&ArtiInt(ArtiItems(artiOwner)[99],0x14)==199);
-    void* preserved=nullptr;assert(Field(save,0x1da0,preserved)&&preserved==hasteDict&&Field(save,0x1dc8,preserved)&&preserved==artifactStates);
+    checkAdjacentFields();
     Put(loaded[49],0x14,-1);Put(loaded[105],0x14,-1);assert(ApplySkillCapacity(capacitySkillOwner));
     assert(skillCurrentSlots==6&&skillCurrentBuffSlots==6&&skillCurrentBackpack==6&&ArtiInt(CapacitySkills(capacitySkillOwner)[11],0x14)==255);
     loaded=CapacitySkills(capacitySkillOwner);Put(loaded[8],0x14,-1);Put(loaded[11],0x14,-1);assert(ApplySkillCapacity(capacitySkillOwner));
@@ -112,14 +123,16 @@ void ExpandedCapacityTests(ds::Shared& data,const void* method) {
     Put(ArtiItems(artiOwner)[49],0x14,-1);Put(ArtiItems(artiOwner)[99],0x14,-1);assert(ApplyArtifactCapacity(artiOwner)&&artifactTracking.backpack==6);
     // Old two-buff saves expand after indexed restoration, moving their
     // backpack correctly; no reinterpretation of old backpack slots as buffs.
-    Put(save,0x1dc0,ds::artifacts::SaveLayout(7,6,6,6,6));skillRecords=ArtiList();
-    for(int at:{6,7,8}){void* item=ArtiObject(ArtiItemClass);Put(item,0x10,900+at);Put(item,0x14,at);ArtiAdd(skillRecords,item);}Put(save,0x1d98,skillRecords);
+    Put(save,SaveLayoutFixture::ArtifactNum,ds::artifacts::SaveLayout(7,6,6,6,6));skillRecords=ArtiList();
+    for(int at:{6,7,8}){void* item=ArtiObject(ArtiItemClass);Put(item,0x10,900+at);Put(item,0x14,at);ArtiAdd(skillRecords,item);}Put(save,SaveLayoutFixture::Skills,skillRecords);
     artifactSaveHint.Reset();data.enabled=ds::BuffCapacity;OnSkillLoad(capacitySkillOwner,save,method);
     assert(!skillLoadFailed&&skillCurrentBuffSlots==6&&ArtiInt(CapacitySkills(capacitySkillOwner)[6],0x14)==906&&ArtiInt(CapacitySkills(capacitySkillOwner)[12],0x14)==908);
     for(int tag:{ds::artifacts::FullLayoutTag,ds::artifacts::SaveLayout(51,6,50,50,50,6),ds::artifacts::SaveLayout(50,6,51,50,50,6),ds::artifacts::SaveLayout(50,6,50,51,50,6),ds::artifacts::SaveLayout(50,6,50,50,51,6),ds::artifacts::ExtendedLayoutTag|7|(31<<6)|(6<<11)|(6<<17)}) {
-        Put(save,0x1dc0,tag);int calls=capacityLoadCalls;OnSkillLoad(capacitySkillOwner,save,method);assert(skillLoadFailed&&capacityLoadCalls==calls);
+        Put(save,SaveLayoutFixture::ArtifactNum,tag);int calls=capacityLoadCalls;OnSkillLoad(capacitySkillOwner,save,method);assert(skillLoadFailed&&capacityLoadCalls==calls);
     }
     assert(MH_DisableHook(reinterpret_cast<void*>(&CapacityBuffUiFixture))==MH_OK&&MH_RemoveHook(reinterpret_cast<void*>(&CapacityBuffUiFixture))==MH_OK);
     data.enabled=0;OnSkillInit(capacitySkillOwner,method);
+    checkAdjacentFields();
+    std::cout<<"PASS: skillCount and adjacent save references preserved during marker writes, preview, resume and invalid-load handling\n";
     std::cout<<"PASS: executed buff full/swap/acquisition operands at 2/6 buffs and 6..50 backpacks; buff-only and independent shrink, stable objects/index links, six-box HUD/viewer callbacks, 107 artifact/112 skill UI pools, four 6-bit save counts + buff metadata, occupied maximum resume and old two-buff migration, invalid tags; isolated fixtures only\n";
 }

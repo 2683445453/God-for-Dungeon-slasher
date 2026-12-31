@@ -1,0 +1,9 @@
+// Canonical PCM16 mono WAV files. IDs match the order in panel-audio.h.
+301 RCDATA "panel-sfx\\open.wav"
+302 RCDATA "panel-sfx\\close.wav"
+303 RCDATA "panel-sfx\\page.wav"
+304 RCDATA "panel-sfx\\enable.wav"
+305 RCDATA "panel-sfx\\disable.wav"
+306 RCDATA "panel-sfx\\tick.wav"
+307 RCDATA "panel-sfx\\apply.wav"
+308 RCDATA "panel-sfx\\alert.wav"

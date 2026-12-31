@@ -4,7 +4,9 @@ void PreferencesTests() {
     wchar_t temporary[MAX_PATH],name[MAX_PATH];assert(GetTempPathW(MAX_PATH,temporary));
     assert(GetTempFileNameW(temporary,L"DSp",0,name));
     const ds::Preferences defaults;assert(ds::ReadPreferences(name)==defaults);
+    assert(defaults.motion && defaults.sound && defaults.volume==35);
     ds::Preferences expected;expected.enabled=ds::All;
+    expected.motion=false;expected.sound=false;expected.volume=73;
     expected.factors={100,1234,1000000,3750,987654};expected.sin=37;expected.slots={50,50,50,50};
     expected.challenge={0,10000,20};expected.walletSelection=40;
     for(int i=0;i<ds::WalletCount;++i)expected.walletTargets[i]=i==0?INT_MAX:i*73;
@@ -32,7 +34,17 @@ void PreferencesTests() {
     assert(WritePrivateProfileStringW(L"Skills",L"Slots",L"51",name));
     assert(WritePrivateProfileStringW(L"ArtifactInventory",L"Slots",L"51",name));
     assert(WritePrivateProfileStringW(L"Sin",L"Total",L"999999999999999999999999",name));
+    assert(WritePrivateProfileStringW(L"Panel",L"Motion",L"-1",name));
+    assert(WritePrivateProfileStringW(L"Panel",L"Volume",L"200",name));
     const auto sanitized=ds::ReadPreferences(name);
+    assert(sanitized.motion && !sanitized.sound && sanitized.volume==35);
+    ds::RestorePreferences(&state,defaults);
+    auto original=ds::SnapshotPreferences(&state);
+    ds::Set(state.panelSound,0);assert(!(original==ds::SnapshotPreferences(&state)));
+    ds::Set(state.panelSound,1);ds::Set(state.panelMotion,0);assert(!(original==ds::SnapshotPreferences(&state)));
+    ds::Set(state.panelMotion,1);ds::Set(state.panelVolume,99);assert(!(original==ds::SnapshotPreferences(&state)));
+    ds::Disable(&state);assert(state.panelSound && state.panelMotion && state.panelVolume==99);
+    std::cout<<"PASS: independent panel motion/sound, volume, old INI defaults, F8 isolation and mute persistence\n";
     assert(sanitized.enabled==(ds::All&~ds::AutoRetry) && sanitized.factors[0]==2000 && sanitized.factors[3]==2000 && sanitized.slots[3]==12 && sanitized.sin==140);
     assert((sanitized.slots==std::array<LONG,4>{12,12,12,12}));
     state.available=ds::God|ds::RunePowder;ds::RestorePreferences(&state,sanitized);
